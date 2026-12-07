@@ -1,0 +1,45 @@
+schema_version: 1
+description: >
+  Local-only camera association and calibration metadata for one shot-put attempt.
+  Keep this file beside the attempt annotations. Video paths are relative to the
+  attempt's raw directory; do not copy source videos into a dashboard or gallery.
+required: [schema_version, attempt_id, reference_camera_id, maximum_time_skew_seconds, cameras]
+fields:
+  attempt_id: {type: string, description: Stable attempt identifier}
+  reference_camera_id: {type: string, description: Camera defining the timestamp reference}
+  maximum_time_skew_seconds: {type: number, minimum: 0, description: Explicit validated temporal tolerance}
+  cameras:
+    type: array
+    minItems: 2
+    items:
+      type: object
+      required: [camera_id, video_path, view, view_source, frame_rate_hz, timestamp_source, synchronization, calibration]
+      properties:
+        camera_id: {type: string}
+        video_path: {type: string, description: Relative path inside the attempt raw directory}
+        view: {type: string, enum: [side, front, rear, oblique, unknown]}
+        view_source: {type: string, enum: [human_confirmed, visual_estimate, unknown]}
+        frame_rate_hz: {type: number, exclusiveMinimum: 0}
+        timestamp_source:
+          {type: string, enum: [per_frame, container_timebase, constant_frame_rate, unknown]}
+        timestamps_path:
+          {type: string, description: Relative sidecar path required when timestamp_source is per_frame}
+        synchronization:
+          type: object
+          required: [status, method, time_offset_seconds, uncertainty_seconds]
+          properties:
+            status: {type: string, enum: [validated, unvalidated, failed]}
+            method: {type: string, enum: [hardware, timecode, audio, visual_event, manual, unknown]}
+            time_offset_seconds: {type: number, description: Offset to the reference camera time base}
+            uncertainty_seconds: {type: number, minimum: 0}
+        calibration:
+          type: object
+          required: [status, image_size_px, intrinsics, distortion_coefficients, world_to_camera_rotation, world_to_camera_translation_m]
+          properties:
+            status: {type: string, enum: [validated, unvalidated, failed]}
+            image_size_px: {type: array, items: {type: integer, minimum: 1}, minItems: 2, maxItems: 2}
+            intrinsics: {type: array, description: 3x3 camera intrinsic matrix in pixels}
+            distortion_coefficients: {type: array, description: OpenCV radial/tangential distortion coefficients}
+            world_to_camera_rotation: {type: array, description: 3x3 proper rotation matrix}
+            world_to_camera_translation_m: {type: array, description: 3-vector in meters}
+            calibration_reference: {type: string, description: Local calibration record or procedure reference}

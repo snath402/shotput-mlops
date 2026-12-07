@@ -10,6 +10,8 @@ from pathlib import Path
 
 import cv2
 
+from shotput_mlops.multiview import normalize_camera_view, single_view_quality
+
 
 def project_root() -> Path:
     return Path(__file__).resolve().parents[1]
@@ -85,6 +87,37 @@ def main() -> None:
     processed = attempt_dir / "processed"
     stem = video.stem
     signals_csv = processed / f"{stem}_kinetic_chain_signals_v3.csv"
+    review_profile_path = processed / f"{stem}_review_profile.json"
+    review_profile = (
+        json.loads(review_profile_path.read_text(encoding="utf-8"))
+        if review_profile_path.is_file() else {}
+    )
+    if not isinstance(review_profile, dict):
+        raise ValueError(f"Invalid review profile: {review_profile_path}")
+    camera_view = review_profile.get("camera_view")
+    if camera_view is None:
+        camera_view = config.get("camera_view")
+    if camera_view is not None and (
+        not isinstance(camera_view, str) or not camera_view.strip()
+    ):
+        raise ValueError(f"Invalid camera view in review profile: {review_profile_path}")
+    camera_view_source = review_profile.get("camera_view_source")
+    if camera_view_source is None:
+        camera_view_source = config.get("camera_view_source")
+    if camera_view_source is not None and (
+        not isinstance(camera_view_source, str)
+        or camera_view_source not in {
+            "human_confirmed", "visual_estimate", "unknown",
+        }
+    ):
+        raise ValueError(f"Invalid camera view source in {review_profile_path}")
+    excluded_signals = review_profile.get("excluded_signals", {})
+    if not isinstance(excluded_signals, dict) or any(
+        not isinstance(field, str) or not isinstance(reason, str)
+        or not reason.strip()
+        for field, reason in excluded_signals.items()
+    ):
+        raise ValueError(f"Invalid signal exclusions in review profile: {review_profile_path}")
     frame_panel = processed / f"{stem}_kinetic_chain_frames_individual.png"
     signal_plot = processed / f"{stem}_kinetic_chain_individual_review_v2.png"
 
@@ -96,29 +129,38 @@ def main() -> None:
         end = int(manifest["tracked_frame_window"]["end_frame"])
         window = f"{start:05d}_{end:05d}"
         hip_csv = processed / f"{stem}_hip_proxy_{window}.csv"
-        knee_candidates = sorted(processed.glob(f"{stem}_knee_angles_*.png"))
     else:
-        if configured_proxy is None:
-            raise FileNotFoundError(f"Pipeline manifest not found: {manifest_path}")
         hip_csv = configured_proxy
-        knee_candidates = sorted(
-            path for path in processed.glob(f"{stem}_knee_angles_*.png")
-            if "release_zoom" not in path.name
-        )
 
     capture = cv2.VideoCapture(str(video))
     try:
+        if not capture.isOpened():
+            raise ValueError(f"Could not open video: {video}")
         fps = float(capture.get(cv2.CAP_PROP_FPS))
+        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     finally:
         capture.release()
-    if fps <= 0:
-        raise ValueError(f"FPS unavailable for {video}")
+    if fps <= 0 or frame_count <= 0:
+        raise ValueError(f"Video timing metadata unavailable for {video}")
+    if release < 0 or release >= frame_count:
+        raise ValueError(f"Release frame {release} is outside this video")
     release_time = release / fps
 
-    required_files = [signals_csv, hip_csv, frame_panel, signal_plot]
-    if not knee_candidates:
-        raise FileNotFoundError(f"No regular knee-angle plot found in {processed}")
-    knee_plot = knee_candidates[0]
+    if hip_csv is None:
+        before = float(config.get("window_before_seconds", 1.0))
+        after = float(config.get("window_after_seconds", 0.4))
+        start = max(0, release - round(before * fps))
+        end = min(frame_count - 1, release + round(after * fps))
+        window = f"{start:05d}_{end:05d}"
+        hip_csv = processed / f"{stem}_hip_proxy_{window}.csv"
+
+    knee_plot = processed / f"{stem}_knee_angles_release_aligned.png"
+    if not knee_plot.is_file():
+        raise FileNotFoundError(
+            f"Standardized release-aligned knee plot not found: {knee_plot}. "
+            "Run the standing-throw pipeline to generate it."
+        )
+    required_files = [signals_csv, hip_csv, frame_panel, signal_plot, knee_plot]
     missing = [str(path) for path in required_files if not path.is_file()]
     if missing:
         raise FileNotFoundError("Missing report inputs:\n" + "\n".join(missing))
@@ -130,11 +172,17 @@ def main() -> None:
     prior = by_frame.get(release - 3, {})
     elbow_before = number(prior.get("throw_elbow_angle_deg"))
     elbow_release = number(current.get("throw_elbow_angle_deg"))
-    if elbow_before is not None and elbow_release is not None:
+    if "throw_elbow_angle_deg" in excluded_signals:
         arm_text = (
-            f"The 2D throwing-elbow estimate changed from {elbow_before:.0f} degrees "
+            "Not assessed: "
+            + excluded_signals["throw_elbow_angle_deg"]
+        )
+    elif elbow_before is not None and elbow_release is not None:
+        arm_text = (
+            f"The 2D projected throwing-elbow estimate changed from "
+            f"{elbow_before:.0f} degrees "
             f"at frame {release - 3} to {elbow_release:.0f} degrees at release. "
-            "Use it as a movement cue to check against the video, not as a score."
+            "It is not a 3D anatomical angle; check the projection against the video."
         )
     else:
         arm_text = "The throwing-elbow estimate is incomplete near release; review the frames."
@@ -142,10 +190,16 @@ def main() -> None:
     hip_row = next(
         (row for row in hip_rows if int(row["frame_index"]) == release), None
     )
-    if hip_row and hip_row.get("angle_usable", "").lower() == "true":
+    hip_exclusion = (
+        excluded_signals.get("shoulder_pelvis_separation_signed_deg")
+        or excluded_signals.get("pelvis_axis_angle_deg")
+    )
+    if hip_exclusion:
+        hip_text = f"Not assessed: {hip_exclusion}"
+    elif hip_row and hip_row.get("angle_usable", "").lower() == "true":
         hip_text = (
             "The pelvis-axis proxy passed its image visibility/span checks at release. "
-            "It is still only a 2D image-plane estimate."
+            "It is still only a qualified 2D image-plane estimate, not anatomical rotation."
         )
     elif hip_row:
         span = number(hip_row.get("hip_span_px"))
@@ -185,6 +239,66 @@ def main() -> None:
     attempt_safe = html.escape(attempt_id)
     note_safe = html.escape(limb_note.strip())
     note_html = f"<p class='muted'>{note_safe}</p>" if note_safe else ""
+    view_review_html = ""
+    view_quality = single_view_quality(
+        "throw_knee_angle_deg", camera_view
+    )
+    if camera_view or excluded_signals:
+        review_items = []
+        if camera_view:
+            review_items.append(
+                f"<li><strong>Camera view:</strong> {html.escape(camera_view)}</li>"
+            )
+        if camera_view_source:
+            review_items.append(
+                f"<li><strong>Camera view source:</strong> "
+                f"{html.escape(camera_view_source.replace('_', ' '))}</li>"
+            )
+        review_items.append(
+            "<li><strong>Measurement qualification:</strong> "
+            f"{html.escape(view_quality['reason'])}</li>"
+        )
+        review_items.extend(
+            f"<li><strong>Not assessed ({html.escape(field)}):</strong> "
+            f"{html.escape(reason)}</li>"
+            for field, reason in excluded_signals.items()
+        )
+        view_review_html = (
+            "<section><h2>Camera view and measurement limitations</h2><ul>"
+            + "".join(review_items)
+            + "</ul></section>"
+        )
+    elif normalize_camera_view(camera_view) == "unknown":
+        view_review_html = (
+            "<section><h2>Camera view and measurement limitations</h2>"
+            "<p>Camera view is unknown. The displayed angles and proxies are "
+            "2D image-plane measurements only; no anatomical or 3D interpretation "
+            "is supported.</p></section>"
+        )
+    technical_links = []
+    if not excluded_signals:
+        technical_links.extend((
+            (signal_plot.name, "Movement-signal plots"),
+            (signals_csv.name, "Movement-signal CSV"),
+        ))
+    if not set(excluded_signals).intersection({
+        "throw_knee_angle_deg", "support_knee_angle_deg",
+    }):
+        technical_links.append((knee_plot.name, "Knee-angle plot"))
+    if not set(excluded_signals).intersection({
+        "pelvis_axis_angle_deg", "shoulder_pelvis_separation_signed_deg",
+    }):
+        technical_links.append((hip_csv.name, "Hip-proxy CSV"))
+    technical_links_html = "".join(
+        f'<a href="{html.escape(filename)}">{html.escape(label)}</a>'
+        for filename, label in technical_links
+    )
+    if not technical_links_html:
+        technical_links_html = (
+            "<p>Technical charts and CSV links are hidden because one or more "
+            "signals are marked insufficient evidence. The local artifacts remain "
+            "available for controlled audit.</p>"
+        )
     page = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -229,15 +343,18 @@ footer {{ text-align: center; color: #586779; font-size: 13px; padding: 12px; }}
 <li><strong>Tracking:</strong> {html.escape(tracking_text)}</li>
 </ul>
 </section>
+{view_review_html}
 <section>
 <h2>How to use this</h2>
 <p>Check these observations against the original video. Pose estimates are 2D image-plane proxies; they do not measure force or prove that a phase worked. Speed spikes can come from landmark jitter.</p>
-<details><summary>Technical plots and source data</summary><div class="links">
-<a href="{html.escape(signal_plot.name)}">Movement-signal plots</a>
-<a href="{html.escape(knee_plot.name)}">Knee-angle plot</a>
-<a href="{html.escape(signals_csv.name)}">Movement-signal CSV</a>
-<a href="{html.escape(hip_csv.name)}">Hip-proxy CSV</a>
-</div></details>
+<details><summary>Technical plots and source data</summary><div class="links">{technical_links_html}</div></details>
+</section>
+<section aria-labelledby="evidence-summary-title">
+<h2 id="evidence-summary-title">Attempt summary - evidence, not a verdict</h2>
+<p><strong>Human-reviewed event:</strong> Release at frame {release} ({release_time:.2f} s).</p>
+<p><strong>Movement cue:</strong> {html.escape(arm_text)}</p>
+<p><strong>Signal quality:</strong> {html.escape(hip_text)} {html.escape(tracking_text)}</p>
+<p><strong>Not determined:</strong> This review does not grade technique or infer throw success, ground force, or 3D movement from these 2D estimates.</p>
 </section>
 <footer>Generated from this athlete's standing-throw analysis. Review alongside the video before drawing coaching conclusions.</footer>
 </body>

@@ -19,6 +19,7 @@ fields:
       relative_path: {type: string, description: Path relative to data/raw}
       sha256: {type: string, description: Filled by intake pipeline}
       camera_view: {type: string, enum: [side, rear, front, oblique, unknown]}
+      camera_view_source: {type: string, enum: [human_confirmed, visual_estimate, unknown]}
       fps: {type: number}
       width: {type: integer}
       height: {type: integer}

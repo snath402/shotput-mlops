@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Side-by-side athlete comparison · Shotput Motion Lab</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --panel: #121d2f;
+      --line: rgba(179,198,225,.16);
+      --text: #edf3fb;
+      --muted: #a5b4c8;
+      --mint: #73e0bc;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 "Segoe UI", Arial, sans-serif; }
+    main { width: min(1500px, calc(100% - 32px)); margin: 32px auto 56px; }
+    a { color: var(--mint); }
+    header { margin-bottom: 24px; }
+    .eyebrow { color: var(--mint); text-transform: uppercase; letter-spacing: .14em; font-size: 12px; font-weight: 700; }
+    h1 { margin: 8px 0; font-size: clamp(30px, 5vw, 48px); line-height: 1.1; }
+    p { color: var(--muted); }
+    .note { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 14px 18px; margin: 18px 0 24px; }
+    .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+    table { width: 100%; min-width: 1080px; table-layout: fixed; border-collapse: collapse; background: var(--panel); }
+    th, td { padding: 14px; vertical-align: top; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    thead th { text-align: left; background: #17243a; }
+    thead th:first-child { width: 165px; }
+    tbody th { text-align: left; width: 165px; color: var(--mint); }
+    small { display: block; margin-top: 5px; color: var(--muted); font-weight: 400; }
+    figure { margin: 0; }
+    img { display: block; width: 100%; height: auto; border-radius: 7px; background: #fff; }
+    footer { margin-top: 22px; color: var(--muted); font-size: 13px; }
+    @media (max-width: 600px) {
+      main { width: calc(100% - 20px); margin-top: 20px; }
+      th, td { padding: 9px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <a href="/">← Project overview</a>
+      <p class="eyebrow">Local-only review</p>
+      <h1>Athlete comparison</h1>
+      <p>Release-aligned evidence for one baseline attempt per athlete. Scroll horizontally on smaller screens to keep all three athletes side by side.</p>
+    </header>
+    <aside class="note">
+      Each column uses the same release-relative window (1.0 s before to 0.4 s after release). Knee angles are 2D pose estimates; kinetic-chain signals are movement proxies; colored landmarks indicate visible points, not successful technique. Camera angle, scale, visibility, and limb differences limit direct comparison. This is not a ranking or coaching score.
+    </aside>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Evidence</th>
+            <th scope="col">Athlete 001<small>Right hand · release frame 407</small></th>
+            <th scope="col">Athlete 002<small>Left hand · release frame 192</small></th>
+            <th scope="col">Athlete 003<small>Right hand · release frame 89</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Knee angles<small>Throwing and block sides</small></th>
+            <td><figure><img src="/athlete_001_knee_angles_release_aligned.png" alt="Athlete 001 release-aligned throwing-side and block-side knee angles"></figure></td>
+            <td><figure><img src="/athlete_002_knee_angles_release_aligned.png" alt="Athlete 002 release-aligned throwing-side and block-side knee angles"></figure></td>
+            <td><figure><img src="/athlete_003_knee_angles_release_aligned.png" alt="Athlete 003 release-aligned throwing-side and block-side knee angles"></figure></td>
+          </tr>
+          <tr>
+            <th scope="row">Kinetic-chain signals<small>Ten movement-signal panels</small></th>
+            <td><figure><img src="/athlete_001_kinetic_chain_signals.png" alt="Athlete 001 release-aligned kinetic-chain signals"></figure></td>
+            <td><figure><img src="/athlete_002_kinetic_chain_signals.png" alt="Athlete 002 release-aligned kinetic-chain signals"></figure></td>
+            <td><figure><img src="/athlete_003_kinetic_chain_signals.png" alt="Athlete 003 release-aligned kinetic-chain signals"></figure></td>
+          </tr>
+          <tr>
+            <th scope="row">Frames with landmarks<small>−0.50, −0.25, 0.00, +0.20 s</small></th>
+            <td><figure><img src="/athlete_001_landmark_frames.png" alt="Athlete 001 video frames annotated with visible pose landmarks"></figure></td>
+            <td><figure><img src="/athlete_002_landmark_frames.png" alt="Athlete 002 video frames annotated with visible pose landmarks"></figure></td>
+            <td><figure><img src="/athlete_003_landmark_frames.png" alt="Athlete 003 video frames annotated with visible pose landmarks"></figure></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <footer>
+      Served from this computer only. The gallery uses athlete 001 throw 001, athlete 002 throw 001, and athlete 003’s standing throw. Athlete 001’s second attempt is not included. Source videos, annotations, and CSVs are not exposed by this gallery.
+    </footer>
+  </main>
+</body>
+</html>

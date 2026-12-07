@@ -2,5 +2,58 @@ services:
   website:
     build: .
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
+    volumes:
+      - type: bind
+        source: ./local-charts.html
+        target: /usr/share/nginx/html/local-charts.html
+        read_only: true
+      - type: bind
+        source: ./demo-reviews.html
+        target: /usr/share/nginx/html/demo-reviews.html
+        read_only: true
+      - type: bind
+        source: ./local-reviews.html
+        target: /usr/share/nginx/html/local-reviews.html
+        read_only: true
+      - type: bind
+        source: ../data/local_review_catalog
+        target: /usr/share/nginx/html/private-reviews
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_001/session_001/standing_power_position/processed/throw_001_knee_angles_release_aligned.png
+        target: /usr/share/nginx/html/athlete_001_knee_angles_release_aligned.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_002/session_001/standing_power_position/processed/throw_001_knee_angles_release_aligned.png
+        target: /usr/share/nginx/html/athlete_002_knee_angles_release_aligned.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_003/session_001/standing_power_position/processed/shivams_standing_throw_knee_angles_release_aligned.png
+        target: /usr/share/nginx/html/athlete_003_knee_angles_release_aligned.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_001/session_001/standing_power_position/processed/throw_001_kinetic_chain_individual_review_v2.png
+        target: /usr/share/nginx/html/athlete_001_kinetic_chain_signals.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_002/session_001/standing_power_position/processed/throw_001_kinetic_chain_individual_review_v2.png
+        target: /usr/share/nginx/html/athlete_002_kinetic_chain_signals.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_003/session_001/standing_power_position/processed/shivams_standing_throw_kinetic_chain_individual_review_v2.png
+        target: /usr/share/nginx/html/athlete_003_kinetic_chain_signals.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_001/session_001/standing_power_position/processed/throw_001_kinetic_chain_frames_individual.png
+        target: /usr/share/nginx/html/athlete_001_landmark_frames.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_002/session_001/standing_power_position/processed/throw_001_kinetic_chain_frames_individual.png
+        target: /usr/share/nginx/html/athlete_002_landmark_frames.png
+        read_only: true
+      - type: bind
+        source: ../data/athletes/athlete_003/session_001/standing_power_position/processed/shivams_standing_throw_kinetic_chain_frames_individual.png
+        target: /usr/share/nginx/html/athlete_003_landmark_frames.png
+        read_only: true
     restart: unless-stopped

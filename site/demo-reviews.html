@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A public-safe walkthrough of the shot-put review format.">
+  <title>Demo reviews · Shotput Motion Lab</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1220; --panel:#121d2f; --line:rgba(179,198,225,.16); --text:#edf3fb; --muted:#a5b4c8; --mint:#73e0bc; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 "Segoe UI",Arial,sans-serif; }
+    main { width:min(900px,calc(100% - 32px)); margin:36px auto 56px; }
+    a { color:var(--mint); }
+    .eyebrow { color:var(--mint); text-transform:uppercase; letter-spacing:.14em; font-size:12px; font-weight:700; }
+    h1 { font-size:clamp(30px,5vw,46px); line-height:1.12; }
+    h2 { font-size:20px; }
+    .note, article { border:1px solid var(--line); background:var(--panel); border-radius:14px; padding:20px; margin:18px 0; }
+    .note { border-color:rgba(242,200,121,.35); }
+    .muted { color:var(--muted); }
+    dt { color:var(--muted); font-size:14px; }
+    dd { margin:0 0 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="index.html">← Project overview</a>
+    <p class="eyebrow">Public portfolio · Example format</p>
+    <h1>What an athlete review contains</h1>
+    <aside class="note"><strong>Demonstration only.</strong> This page contains no real athlete footage, identifiers, or measurements.</aside>
+    <article>
+      <h2>One attempt, reviewed with context</h2>
+      <p class="muted">The private report format connects a human-confirmed event with a short pose-analysis window, readable plots, and data-quality notes.</p>
+      <dl>
+        <dt>Video intake</dt><dd>Record clip metadata and verify that the source can be read.</dd>
+        <dt>Human event annotation</dt><dd>Confirm release from the video before aligning measurements.</dd>
+        <dt>Pose and derived signals</dt><dd>Estimate visible 2D landmarks and calculate movement proxies for review.</dd>
+        <dt>Quality caveats</dt><dd>Flag missing or unreliable landmarks instead of turning them into confident claims.</dd>
+        <dt>Human review</dt><dd>Compare the report with the video; do not treat proxies as scores or force measurements.</dd>
+      </dl>
+    </article>
+  </main>
+</body>
+</html>

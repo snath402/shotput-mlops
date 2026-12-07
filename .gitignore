@@ -20,8 +20,10 @@ dist/
 build/
 *.egg-info/
 .env
+.claude/settings.local.json
 
 data/athletes/
+data/local_review_catalog/
 
 # Local IDE metadata and athlete-specific analysis outputs
 .idea/

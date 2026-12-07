@@ -12,6 +12,9 @@ from pathlib import Path
 
 import cv2
 
+THROW_STYLES = ("standing", "half_glide", "half_spin", "rotational", "other")
+CAMERA_VIEWS = ("side", "front", "rear", "oblique", "unknown")
+
 
 def project_root() -> Path:
     return Path(__file__).resolve().parents[1]
@@ -20,6 +23,40 @@ def project_root() -> Path:
 def resolve_path(value: str, root: Path) -> Path:
     path = Path(value)
     return path.resolve() if path.is_absolute() else (root / path).resolve()
+
+
+def confirm_throw_style(value: str | None = None) -> str | None:
+    if value is not None:
+        if value not in THROW_STYLES:
+            raise ValueError(f"throw_style must be one of: {', '.join(THROW_STYLES)}")
+        return value
+    if not sys.stdin.isatty():
+        return None
+
+    print("Confirm the throw style from the sampled review frames.")
+    print("Options: standing, half_glide, half_spin, rotational, other")
+    while True:
+        selected = input("Throw style: ").strip().lower()
+        if selected in THROW_STYLES:
+            return selected
+        print(f"Choose one of: {', '.join(THROW_STYLES)}")
+
+
+def confirm_camera_view(value: str | None = None) -> str:
+    if value is not None:
+        if value not in CAMERA_VIEWS:
+            raise ValueError(f"camera_view must be one of: {', '.join(CAMERA_VIEWS)}")
+        return value
+    if not sys.stdin.isatty():
+        return "unknown"
+
+    print("Record the camera view from the sampled review frames.")
+    print(f"Options: {', '.join(CAMERA_VIEWS)}")
+    while True:
+        selected = input("Camera view: ").strip().lower().replace("-", "_")
+        if selected in CAMERA_VIEWS:
+            return selected
+        print(f"Choose one of: {', '.join(CAMERA_VIEWS)}")
 
 
 def sha256_file(path: Path) -> str:
@@ -48,8 +85,65 @@ def run_stage(label: str, command: list[str], root: Path, expected: list[Path]) 
         )
     run_step(label, command, root)
 
-def prepare_new_attempt(config_path: Path, root: Path) -> None:
-    """Bootstrap inventory and sample frames, then write a human-review config."""
+
+def save_release_review_frames(
+    video: Path,
+    output_dir: Path,
+    start_frame: int,
+    end_frame: int,
+    fps: float,
+) -> None:
+    """Save every source frame in the human-confirmed release analysis window."""
+    expected = [
+        output_dir / f"frame_{frame_index:05d}.jpg"
+        for frame_index in range(start_frame, end_frame + 1)
+    ]
+    present = [path.is_file() for path in expected]
+    if all(present):
+        print(f"Reusing release-review frames: {output_dir}")
+        return
+    if any(present):
+        raise FileExistsError(
+            "Release-review frame folder is partial; inspect before continuing: "
+            f"{output_dir}"
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    capture = cv2.VideoCapture(str(video))
+    try:
+        if not capture.isOpened():
+            raise ValueError(f"Could not open video for release review: {video}")
+        for frame_index, output_path in zip(
+            range(start_frame, end_frame + 1), expected
+        ):
+            capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+            success, frame = capture.read()
+            if not success:
+                raise ValueError(
+                    f"Could not decode release-review frame {frame_index} from {video}"
+                )
+            cv2.putText(
+                frame,
+                f"frame {frame_index} | {frame_index / fps:.3f} seconds",
+                (20, 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.0,
+                (0, 255, 0),
+                2,
+            )
+            if not cv2.imwrite(str(output_path), frame):
+                raise OSError(f"Could not save release-review frame: {output_path}")
+    finally:
+        capture.release()
+
+
+def prepare_new_attempt(
+    config_path: Path,
+    root: Path,
+    throw_style: str | None = None,
+    camera_view: str | None = None,
+) -> None:
+    """Prepare one clip; with multiple clips, match the config filename to its stem."""
     attempt_dir = config_path.parent.parent
     raw_dir = attempt_dir / "raw"
     if not raw_dir.is_dir():
@@ -60,13 +154,29 @@ def prepare_new_attempt(config_path: Path, root: Path) -> None:
         path for path in raw_dir.iterdir()
         if path.is_file() and path.suffix.lower() in video_suffixes
     )
-    if len(videos) != 1:
-        raise ValueError(
-            f"Expected exactly one video in {raw_dir}; found {len(videos)}. "
-            "Keep one attempt video in each raw folder."
-        )
+    if not videos:
+        raise FileNotFoundError(f"No supported video clips found in {raw_dir}")
 
-    video = videos[0]
+    matching_videos = [video for video in videos if video.stem == config_path.stem]
+    if len(matching_videos) == 1:
+        video = matching_videos[0]
+    elif len(matching_videos) > 1:
+        matches = ", ".join(video.name for video in matching_videos)
+        raise ValueError(
+            f"More than one video matches config '{config_path.name}': {matches}. "
+            "Give each clip a unique filename stem."
+        )
+    elif len(videos) == 1:
+        # Preserve the original first-run behavior for a folder with one clip.
+        video = videos[0]
+    else:
+        available = ", ".join(video.name for video in videos)
+        raise ValueError(
+            f"Could not match config '{config_path.name}' to a video in {raw_dir}. "
+            "When raw contains multiple clips, name the config after its video stem "
+            "(for example, throw_002.json for throw_002.mp4). "
+            f"Available clips: {available}"
+        )
     processed = attempt_dir / "processed"
     inventory = processed / f"{video.stem}_video_inventory.csv"
     frame_dir = processed / f"{video.stem}_frames"
@@ -77,8 +187,9 @@ def prepare_new_attempt(config_path: Path, root: Path) -> None:
         )
 
     processed.mkdir(parents=True, exist_ok=True)
+    frame_dir.mkdir(parents=True, exist_ok=True)
     run_step("1/2 Video inventory", [
-        sys.executable, "-m", "shotput_mlops.intake", str(raw_dir),
+        sys.executable, "-m", "shotput_mlops.intake", str(video),
         "--output", str(inventory),
     ], root)
     run_step("2/2 Sample frames for release review", [
@@ -86,24 +197,42 @@ def prepare_new_attempt(config_path: Path, root: Path) -> None:
         "--output-dir", str(frame_dir), "--interval-seconds", "0.5",
     ], root)
 
+    throw_style = confirm_throw_style(throw_style)
+    camera_view = confirm_camera_view(camera_view)
     config_path.parent.mkdir(parents=True, exist_ok=True)
     starter = {
         "schema_version": 1,
         "athlete_id": attempt_dir.parent.parent.name,
         "session_id": attempt_dir.parent.name,
-        "attempt_id": "attempt_001",
-        "protocol": "standing_power_position",
+        "attempt_id": config_path.stem,
+        "throw_style": throw_style,
+        "camera_view": camera_view,
+        "camera_view_source": (
+            "human_confirmed" if camera_view != "unknown" else "unknown"
+        ),
+        "protocol": (
+            "standing_power_position" if throw_style == "standing" else None
+        ),
         "video_path": video.relative_to(root).as_posix(),
         "throwing_hand": None,
         "release_frame": None,
         "window_before_seconds": 1.0,
-        "window_after_seconds": 0.4,
+        "window_after_seconds": 1.0,
         "exclude_landmarks": [],
         "limb_notes": "",
     }
     config_path.write_text(json.dumps(starter, indent=2), encoding="utf-8")
     print(f"\nPreparation complete. Starter config: {config_path}")
     print(f"Review sampled images in: {frame_dir}")
+    if throw_style is None:
+        print("Confirm throw_style in the JSON before running analysis.")
+        return
+    if throw_style != "standing":
+        print(
+            f"Recorded {throw_style}; the current analysis pipeline supports "
+            "standing throws only."
+        )
+        return
     print("Fill in throwing_hand and the human-confirmed release_frame in the JSON.")
     print("Then run this same pipeline command again to continue the analysis.")
 
@@ -112,12 +241,16 @@ def main() -> None:
         description="Run the standing-throw analysis workflow for one attempt."
     )
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--throw-style", choices=THROW_STYLES)
+    parser.add_argument("--camera-view", choices=CAMERA_VIEWS)
     args = parser.parse_args()
 
     root = project_root()
     config_path = resolve_path(str(args.config), root)
     if not config_path.is_file():
-        prepare_new_attempt(config_path, root)
+        prepare_new_attempt(
+            config_path, root, args.throw_style, args.camera_view
+        )
         return
     config = json.loads(config_path.read_text(encoding="utf-8"))
 
@@ -128,6 +261,26 @@ def main() -> None:
     missing = [field for field in required if field not in config]
     if missing:
         raise ValueError(f"Attempt config is missing fields: {', '.join(missing)}")
+    throw_style = config.get("throw_style")
+    if throw_style is not None and throw_style not in THROW_STYLES:
+        raise ValueError(f"Unsupported throw_style: {throw_style}")
+    if throw_style is not None and throw_style != "standing":
+        raise ValueError(
+            f"This attempt is labeled {throw_style}; the current analysis "
+            "pipeline supports standing throws only."
+        )
+    if throw_style is None and config.get("protocol") != "standing_power_position":
+        raise ValueError("Confirm throw_style as standing before running analysis.")
+    camera_view = config.get("camera_view", "unknown")
+    if camera_view not in CAMERA_VIEWS:
+        raise ValueError(f"camera_view must be one of: {', '.join(CAMERA_VIEWS)}")
+    camera_view_source = config.get("camera_view_source", "unknown")
+    if camera_view_source not in (
+        "human_confirmed", "visual_estimate", "unknown",
+    ):
+        raise ValueError(
+            "camera_view_source must be human_confirmed, visual_estimate, or unknown."
+        )
     if config["protocol"] != "standing_power_position":
         raise ValueError("This pipeline currently supports standing_power_position only.")
     if config["throwing_hand"] not in ("left", "right"):
@@ -195,8 +348,71 @@ def main() -> None:
         individual_plot, frames_plot, report_path, runtime_config, manifest,
     ]
     all_outputs = [inventory, frame_dir, *outputs]
-
     processed.mkdir(parents=True, exist_ok=True)
+
+    if manifest.is_file():
+        existing_manifest = json.loads(manifest.read_text(encoding="utf-8"))
+        if existing_manifest.get("video_sha256") != sha256_file(video):
+            raise ValueError(
+                f"The source video changed after this pipeline completed: {manifest}. "
+                "Use a new attempt stem to keep outputs separate."
+            )
+        if (
+            existing_manifest.get("release_frame") != release
+            or existing_manifest.get("throwing_hand") != hand
+        ):
+            raise ValueError(
+                f"The attempt annotations differ from the completed run: {manifest}. "
+                "Use a new attempt stem to keep outputs separate."
+            )
+        raise FileExistsError(
+            f"Pipeline is already complete and will not reuse or overwrite outputs: {manifest}"
+        )
+
+    stage_outputs = [
+        pose_csv, knee_csv, knee_plot, hip_csv, signals_csv, signals_plot,
+        individual_plot, frames_plot, report_path,
+    ]
+    if not runtime_config.is_file():
+        untracked_outputs = [str(path) for path in stage_outputs if path.exists()]
+        if untracked_outputs:
+            raise FileExistsError(
+                "Generated artifacts exist without a matching runtime config; "
+                "the pipeline will not treat them as current outputs:\n"
+                + "\n".join(untracked_outputs)
+            )
+
+    athlete_runtime = {
+        "athlete_id": athlete_id,
+        "throwing_hand": hand,
+        "release_frame": release,
+        "hip_proxy_csv": str(hip_csv.relative_to(attempt_dir)).replace("\\", "/"),
+        "exclude_landmarks": config.get("exclude_landmarks", []),
+        "limb_note": str(config.get("limb_notes", "")),
+    }
+    if "camera_view" in config:
+        athlete_runtime["camera_view"] = camera_view
+    if "camera_view_source" in config:
+        athlete_runtime["camera_view_source"] = camera_view_source
+    runtime = {
+        "pipeline_version": 2,
+        "source_video_sha256": sha256_file(video),
+        "window_before_seconds": before,
+        "window_after_seconds": after,
+        "output_csv": str(signals_csv.relative_to(root)).replace("\\", "/"),
+        "athletes": [athlete_runtime],
+    }
+    if runtime_config.is_file():
+        existing_runtime = json.loads(runtime_config.read_text(encoding="utf-8"))
+        if existing_runtime != runtime:
+            raise ValueError(
+                f"Saved runtime config differs from this attempt: {runtime_config}. "
+                "The pipeline will not reuse artifacts from a different run. "
+                "Use a new attempt stem to keep outputs separate."
+            )
+    else:
+        runtime_config.write_text(json.dumps(runtime, indent=2), encoding="utf-8")
+
     print(
         f"{athlete_id} | {config['attempt_id']} | {hand} hand | "
         f"{width}x{height} | {fps:.3f} FPS | {frame_count} frames"
@@ -207,17 +423,20 @@ def main() -> None:
         print(f"1/8 Reusing prepared inventory: {inventory}")
     else:
         run_step("1/10 Video inventory", [
-            sys.executable, "-m", "shotput_mlops.intake", str(video.parent),
+            sys.executable, "-m", "shotput_mlops.intake", str(video),
             "--output", str(inventory),
         ], root)
 
-    if frame_dir.is_dir() and any(frame_dir.iterdir()):
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    if any(frame_dir.iterdir()):
         print(f"2/8 Reusing prepared sample frames: {frame_dir}")
     else:
         run_step("2/10 Sample frames", [
             sys.executable, str(root / "scripts" / "sample_frames.py"), str(video),
             "--output-dir", str(frame_dir), "--interval-seconds", "0.5",
         ], root)
+    release_review_dir = frame_dir / "release_review" / "analysis_window"
+    save_release_review_frames(video, release_review_dir, start, end, fps)
     run_stage("3/10 Track pose landmarks", [
         sys.executable, str(root / "scripts" / "track_pose_window.py"),
         "--video", str(video), "--output", str(pose_csv), "--model", str(model),
@@ -233,33 +452,6 @@ def main() -> None:
         "--input", str(pose_csv), "--output", str(hip_csv),
         "--frame-width", str(width), "--frame-height", str(height),
     ], root, [hip_csv])
-
-    runtime = {
-        "window_before_seconds": before,
-        "window_after_seconds": after,
-        "output_csv": str(signals_csv.relative_to(root)).replace("\\", "/"),
-        "athletes": [{
-            "athlete_id": athlete_id,
-            "throwing_hand": hand,
-            "release_frame": release,
-            "hip_proxy_csv": str(hip_csv.relative_to(attempt_dir)).replace("\\", "/"),
-            "exclude_landmarks": config.get("exclude_landmarks", []),
-            "limb_note": str(config.get("limb_notes", "")),
-        }],
-    }
-    runtime_text = json.dumps(runtime, indent=2)
-    if runtime_config.is_file():
-        existing_runtime = json.loads(runtime_config.read_text(encoding="utf-8"))
-        if existing_runtime != runtime:
-            raise ValueError(
-                f"Saved runtime config differs from this attempt: {runtime_config}. "
-                "Use a fresh attempt folder to keep runs reproducible."
-            )
-    else:
-        runtime_config.write_text(runtime_text, encoding="utf-8")
-
-    if manifest.exists():
-        raise FileExistsError(f"Pipeline is already complete: {manifest}")
 
     run_stage("6/10 Calculate release-aligned movement signals", [
         sys.executable, str(root / "scripts" / "compute_kinetic_chain_signals.py"),
@@ -295,6 +487,8 @@ def main() -> None:
         "attempt_id": config["attempt_id"],
         "protocol": config["protocol"],
         "throwing_hand": hand,
+        "camera_view": camera_view,
+        "camera_view_source": camera_view_source,
         "release_frame": release,
         "video": str(video.relative_to(root)).replace("\\", "/"),
         "video_sha256": sha256_file(video),

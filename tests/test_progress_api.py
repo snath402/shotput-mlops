@@ -1,0 +1,497 @@
+from __future__ import annotations
+
+import csv
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from shotput_mlops.progress_api import create_app
+
+
+class ProgressApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        docs = self.root / "docs"
+        docs.mkdir()
+        with (docs / "project_progress_log.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "entry_id", "date_or_period", "phase", "task",
+                    "what_was_done", "status", "next_action",
+                ],
+            )
+            writer.writeheader()
+            writer.writerow({
+                "entry_id": "LOG-001",
+                "date_or_period": "today",
+                "phase": "setup",
+                "task": "Add dashboard",
+                "what_was_done": "Connected API",
+                "status": "Done",
+                "next_action": "Review dashboard",
+            })
+        with (docs / "jira_backlog_import.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "Issue Type", "Summary", "Description",
+                    "Priority", "Status", "Labels",
+                ],
+            )
+            writer.writeheader()
+            writer.writerow({
+                "Issue Type": "Task",
+                "Summary": "Add dashboard",
+                "Description": "Show progress",
+                "Priority": "High",
+                "Status": "Done",
+                "Labels": "dashboard",
+            })
+
+        annotations = self.root / "data" / "annotations"
+        annotations.mkdir(parents=True)
+        with (annotations / "phase_event_review.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "attempt_id", "athlete_id", "session_id", "video_path",
+                    "frame_count", "event_name", "outcome",
+                    "candidate_start_frame", "candidate_end_frame", "visibility",
+                    "confidence", "source", "review_status", "note",
+                ],
+            )
+            writer.writeheader()
+            writer.writerows([
+                {
+                    "attempt_id": "throw_001",
+                    "athlete_id": "athlete_001",
+                    "session_id": "session_001",
+                    "video_path": (
+                        "athlete_001/session_001/standing_power_position/"
+                        "raw/throw_001.mp4"
+                    ),
+                    "frame_count": "526",
+                    "event_name": "lower_body_movement_initiation",
+                    "outcome": "ambiguous",
+                    "candidate_start_frame": "344",
+                    "candidate_end_frame": "350",
+                    "visibility": "visible",
+                    "confidence": "0.65",
+                    "source": "visual_candidate",
+                    "review_status": "needs_human_confirmation",
+                    "note": "Candidate range from source frames.",
+                },
+                {
+                    "attempt_id": "throw_001",
+                    "athlete_id": "athlete_001",
+                    "session_id": "session_001",
+                    "video_path": (
+                        "athlete_001/session_001/standing_power_position/"
+                        "raw/throw_001.mp4"
+                    ),
+                    "frame_count": "526",
+                    "event_name": "release",
+                    "outcome": "visible",
+                    "candidate_start_frame": "407",
+                    "candidate_end_frame": "407",
+                    "visibility": "visible",
+                    "source": "existing_human",
+                    "review_status": "existing_human_confirmed",
+                    "note": "Existing confirmed release.",
+                },
+                {
+                    "attempt_id": "another_throw",
+                    "athlete_id": "athlete_002",
+                    "session_id": "session_001",
+                    "video_path": (
+                        "athlete_002/session_001/standing_power_position/"
+                        "raw/throw_001.mp4"
+                    ),
+                    "frame_count": "251",
+                    "event_name": "release",
+                    "outcome": "visible",
+                    "candidate_start_frame": "192",
+                    "candidate_end_frame": "192",
+                    "visibility": "visible",
+                    "source": "existing_human",
+                    "review_status": "existing_human_confirmed",
+                },
+            ])
+        with (annotations / "pose_reliability_audit.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "athlete_id", "video_path", "camera_view",
+                    "camera_view_status", "signal", "analysis_window",
+                    "visibility_evidence", "availability", "usability",
+                    "reason_or_note",
+                ],
+            )
+            writer.writeheader()
+            writer.writerow({
+                "athlete_id": "athlete_001",
+                "video_path": (
+                    "athlete_001/session_001/standing_power_position/"
+                    "raw/throw_001.mp4"
+                ),
+                "camera_view": "oblique",
+                "camera_view_status": "visual estimate",
+                "signal": "pelvis_axis",
+                "analysis_window": "330-420",
+                "visibility_evidence": "quality gate passes 61/91 frames",
+                "availability": "variable",
+                "usability": "quality_gated_proxy_only",
+                "reason_or_note": "Do not interpret anatomically.",
+            })
+
+        self.processed = (
+            self.root / "data" / "athletes" / "athlete_001" / "session_001"
+            / "standing_power_position" / "processed"
+        )
+        self.processed.mkdir(parents=True)
+        (self.processed / "throw_001_athlete_review.html").write_text(
+            "<html></html>", encoding="utf-8"
+        )
+        manifest = {
+            "attempt_id": "throw_001",
+            "release_frame": 407,
+        }
+        (self.processed / "throw_001_pipeline_manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        (self.processed / "throw_001_knee_angles_release_aligned.png").write_bytes(
+            b"test-image"
+        )
+        with (self.processed / "throw_001_kinetic_chain_signals_v3.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "athlete_id", "throwing_hand", "release_frame", "frame_index",
+                    "seconds_from_release", "throw_knee_angle_deg",
+                    "support_knee_angle_deg", "throw_foot_speed_torso_lengths_s",
+                    "support_foot_speed_torso_lengths_s", "pelvis_axis_angle_deg",
+                    "shoulder_pelvis_separation_signed_deg",
+                    "shoulder_pelvis_separation_abs_deg", "throw_elbow_angle_deg",
+                    "throw_wrist_speed_torso_lengths_s", "support_elbow_angle_deg",
+                    "support_shoulder_speed_torso_lengths_s",
+                ],
+            )
+            writer.writeheader()
+            writer.writerows([
+                {
+                    "athlete_id": "athlete_001",
+                    "throwing_hand": "right",
+                    "release_frame": "407",
+                    "frame_index": "406",
+                    "seconds_from_release": "-0.1",
+                    "throw_knee_angle_deg": "150",
+                    "support_knee_angle_deg": "160",
+                    "shoulder_pelvis_separation_signed_deg": "20",
+                    "shoulder_pelvis_separation_abs_deg": "20",
+                    "support_elbow_angle_deg": "110",
+                },
+                {
+                    "athlete_id": "athlete_001",
+                    "throwing_hand": "right",
+                    "release_frame": "407",
+                    "frame_index": "407",
+                    "seconds_from_release": "0.0",
+                    "throw_knee_angle_deg": "155",
+                    "support_knee_angle_deg": "165",
+                    "throw_foot_speed_torso_lengths_s": "2.5",
+                    "shoulder_pelvis_separation_signed_deg": "-25",
+                    "shoulder_pelvis_separation_abs_deg": "25",
+                    "support_elbow_angle_deg": "125",
+                },
+            ])
+        with (self.processed / "throw_001_hip_proxy_quality.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(
+                output,
+                fieldnames=["frame_index", "angle_usable", "angle_quality"],
+            )
+            writer.writeheader()
+            writer.writerow({
+                "frame_index": "406",
+                "angle_usable": "True",
+                "angle_quality": "ok",
+            })
+            writer.writerow({
+                "frame_index": "407",
+                "angle_usable": "False",
+                "angle_quality": "hip_span_small",
+            })
+        self.client = TestClient(create_app(self.root))
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_overview_combines_backlog_progress_and_attempts(self) -> None:
+        response = self.client.get("/api/overview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["backlog_total"], 1)
+        self.assertEqual(response.json()["progress_entries"], 1)
+        self.assertEqual(response.json()["attempts_total"], 1)
+        self.assertEqual(response.json()["attempts_complete"], 0)
+
+    def test_attempt_asset_endpoint_only_serves_available_allowlisted_images(self) -> None:
+        base = (
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/assets/"
+        )
+        response = self.client.get(base + "knee_angles")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"test-image")
+        self.assertEqual(self.client.get(base + "report.html").status_code, 404)
+        self.assertEqual(self.client.get(base + "landmark_frames").status_code, 404)
+
+    def test_missing_progress_files_are_reported_as_unavailable(self) -> None:
+        (self.root / "docs" / "jira_backlog_import.csv").unlink()
+        response = self.client.get("/api/backlog")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Progress data file not found", response.json()["detail"])
+
+    def test_legacy_attempt_recovers_release_and_exposes_evidence_summary(self) -> None:
+        (self.processed / "throw_001_pipeline_manifest.json").unlink()
+        attempt = self.client.get("/api/attempts").json()[0]
+        self.assertEqual(attempt["manifest_status"], "legacy run (no manifest)")
+        self.assertEqual(attempt["release_frame"], 407)
+        self.assertEqual(
+            attempt["release_frame_source"], "kinetic-chain signal CSV"
+        )
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        )
+        self.assertEqual(review.status_code, 200)
+        summary = review.json()
+        self.assertEqual(summary["knee_angles"][0]["release_value"], 155)
+        self.assertIsNone(
+            summary["hip_shoulder_separation"]["release_value"]
+        )
+        self.assertEqual(summary["camera_view_category"], "unknown")
+        self.assertEqual(
+            summary["knee_angles"][0]["quality_status"], "qualified"
+        )
+        self.assertIn(
+            "not an anatomical",
+            summary["knee_angles"][0]["quality_reason"],
+        )
+        self.assertFalse(
+            summary["hip_shoulder_separation"]["hip_proxy_quality"]["usable_at_release"]
+        )
+        separation = summary["hip_shoulder_separation"]
+        self.assertEqual(separation["quality_status"], "qualified")
+        self.assertEqual(separation["samples"], 1)
+        self.assertEqual(separation["range_min"], 20)
+        self.assertEqual(separation["range_max"], 20)
+        self.assertEqual(separation["valid_hip_proxy_samples"], 1)
+        self.assertEqual(separation["quality_coverage_percent"], 50)
+        self.assertIsNone(summary["series"][1][
+            "shoulder_pelvis_separation_signed_deg"
+        ])
+        self.assertEqual(len(summary["series"]), 2)
+        self.assertEqual(summary["series"][0]["frame_index"], 406)
+        self.assertEqual(summary["series"][1]["frame_index"], 407)
+
+    def test_review_profile_excludes_unreliable_support_elbow_signal(self) -> None:
+        reason = "Not assessed: block-side elbow is not reliably visible in this view."
+        profile_path = self.processed / "throw_001_review_profile.json"
+        profile_path.write_text(json.dumps({
+            "camera_view": "User-confirmed rear-oblique view.",
+            "excluded_signals": {"support_elbow_angle_deg": reason},
+        }), encoding="utf-8")
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        elbow = next(
+            metric for metric in review["kinetic_chain"]
+            if metric["field"] == "support_elbow_angle_deg"
+        )
+        self.assertIsNone(elbow["release_value"])
+        self.assertEqual(elbow["not_assessed_reason"], reason)
+        self.assertEqual(elbow["quality_status"], "insufficient_evidence")
+        self.assertEqual(elbow["quality_reason"], reason)
+        self.assertEqual(review["camera_view"], "User-confirmed rear-oblique view.")
+        self.assertEqual(review["camera_view_category"], "oblique")
+        self.assertTrue(all(
+            point["support_elbow_angle_deg"] is None
+            for point in review["series"]
+        ))
+
+    def test_reads_recording_view_from_attempt_annotation_config(self) -> None:
+        annotations = self.processed.parent / "annotations"
+        annotations.mkdir()
+        (annotations / "throw_001.json").write_text(json.dumps({
+            "camera_view": "side",
+            "camera_view_source": "human_confirmed",
+        }), encoding="utf-8")
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        self.assertEqual(review["camera_view"], "side")
+        self.assertEqual(review["camera_view_source"], "human_confirmed")
+        self.assertEqual(review["camera_view_category"], "side")
+        self.assertEqual(review["knee_angles"][0]["quality_status"], "qualified")
+
+    def test_review_profile_excludes_view_sensitive_angle_series(self) -> None:
+        reason = "Not assessed: rear-oblique camera projection."
+        profile_path = self.processed / "throw_001_review_profile.json"
+        profile_path.write_text(json.dumps({
+            "camera_view": "User-confirmed rear-oblique view.",
+            "excluded_signals": {
+                "throw_knee_angle_deg": reason,
+                "shoulder_pelvis_separation_signed_deg": reason,
+            },
+        }), encoding="utf-8")
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        knee = next(
+            metric for metric in review["knee_angles"]
+            if metric["field"] == "throw_knee_angle_deg"
+        )
+        separation = review["hip_shoulder_separation"]
+        self.assertIsNone(knee["release_value"])
+        self.assertEqual(knee["not_assessed_reason"], reason)
+        self.assertIsNone(separation["release_value"])
+        self.assertIsNone(separation["absolute_release_value"])
+        self.assertEqual(separation["valid_hip_proxy_samples"], 0)
+        self.assertEqual(separation["not_assessed_reason"], reason)
+        self.assertTrue(all(
+            point["throw_knee_angle_deg"] is None
+            and point["shoulder_pelvis_separation_signed_deg"] is None
+            for point in review["series"]
+        ))
+
+    def test_manifest_selects_hip_proxy_instead_of_newer_named_duplicate(self) -> None:
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = {
+            "attempt_id": "throw_001",
+            "release_frame": 407,
+            "outputs": [
+                (
+                    self.processed / "throw_001_hip_proxy_330_420.csv"
+                ).relative_to(self.root).as_posix(),
+            ],
+        }
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        for filename, usable, quality in (
+            ("throw_001_hip_proxy_330_420.csv", "False", "hip_span_small"),
+            ("throw_001_hip_proxy_000_250_quality_final.csv", "True", "ok"),
+        ):
+            with (self.processed / filename).open(
+                "w", newline="", encoding="utf-8"
+            ) as output:
+                writer = csv.DictWriter(
+                    output,
+                    fieldnames=["frame_index", "angle_usable", "angle_quality"],
+                )
+                writer.writeheader()
+                writer.writerow({
+                    "frame_index": "407",
+                    "angle_usable": usable,
+                    "angle_quality": quality,
+                })
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        self.assertFalse(
+            review["hip_shoulder_separation"]["hip_proxy_quality"]["usable_at_release"]
+        )
+        self.assertEqual(
+            review["hip_shoulder_separation"]["hip_proxy_quality"]["quality_at_release"],
+            "hip_span_small",
+        )
+
+    def test_asset_lookup_uses_artifact_stem_when_manifest_attempt_id_differs(self) -> None:
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["attempt_id"] = "attempt_alias"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        response = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/attempt_alias/assets/knee_angles"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"test-image")
+
+    def test_attempt_without_signal_csv_reports_findings_unavailable(self) -> None:
+        (self.processed / "throw_001_kinetic_chain_signals_v3.csv").unlink()
+        response = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("not available", response.json()["unavailable_reason"])
+
+    def test_attempt_insights_returns_only_selected_attempt_visualization_data(self) -> None:
+        response = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/insights"
+        )
+        self.assertEqual(response.status_code, 200)
+        insights = response.json()
+        self.assertTrue(insights["available"])
+        self.assertEqual(insights["frame_count"], 526)
+        self.assertEqual(
+            [event["event_name"] for event in insights["events"]],
+            ["lower_body_movement_initiation", "release"],
+        )
+        self.assertEqual(
+            insights["events"][0]["candidate_start_frame"], 344
+        )
+        self.assertEqual(
+            insights["events"][1]["source"], "existing_human"
+        )
+        self.assertEqual(len(insights["reliability"]), 1)
+        self.assertEqual(
+            insights["reliability"][0]["usability"],
+            "quality_gated_proxy_only",
+        )
+        self.assertNotIn("another_throw", response.text)
+
+    def test_attempt_insights_rejects_out_of_range_candidate_frames(self) -> None:
+        path = self.root / "data" / "annotations" / "phase_event_review.csv"
+        with path.open("r", newline="", encoding="utf-8") as source:
+            rows = list(csv.DictReader(source))
+        rows[0]["candidate_end_frame"] = "526"
+        with path.open("w", newline="", encoding="utf-8") as output:
+            writer = csv.DictWriter(output, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(rows)
+
+        with self.assertRaises(ValueError):
+            self.client.get(
+                "/api/attempts/athlete_001/session_001/standing_power_position"
+                "/throw_001/insights"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

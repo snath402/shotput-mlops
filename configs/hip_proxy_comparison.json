@@ -1,0 +1,28 @@
+{
+  "window_before_seconds": 1.0,
+  "window_after_seconds": 0.4,
+  "output_csv": "data/comparisons/release_aligned_hip_proxy.csv",
+  "athletes": [
+    {
+      "athlete_id": "athlete_001",
+      "throw_protocol": "standing_power_position",
+      "throwing_hand": "right",
+      "release_frame": 407,
+      "hip_proxy_csv": "data/athletes/athlete_001/session_001/standing_power_position/processed/throw_001_hip_proxy_330_420_quality.csv",
+      "exclude_landmarks": [
+        "left_elbow",
+        "left_wrist"
+      ],
+      "limb_note": "Left arm absent; left shoulder retained when visually reliable."
+    },
+    {
+      "athlete_id": "athlete_002",
+      "throw_protocol": "standing_power_position",
+      "throwing_hand": "left",
+      "release_frame": 192,
+      "hip_proxy_csv": "data/athletes/athlete_002/session_001/standing_power_position/processed/throw_001_hip_proxy_000_250_quality_final.csv",
+      "exclude_landmarks": [],
+      "limb_note": "Right arm shorter; shown as observed, without length normalization."
+    }
+  ]
+}

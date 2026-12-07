@@ -92,6 +92,25 @@ def main() -> None:
                     ys.append(float(value))
             if xs:
                 ax.plot(xs, ys, marker=".", markersize=4, linewidth=1.2)
+                release_index = min(
+                    range(len(xs)), key=lambda index: abs(xs[index])
+                )
+                if abs(xs[release_index]) <= 1e-9:
+                    label_offset = (
+                        -13 if limits and ys[release_index] > limits[1] - 20 else 5
+                    )
+                    ax.scatter(
+                        [xs[release_index]], [ys[release_index]],
+                        color="#d94841", edgecolors="white", linewidths=0.7,
+                        zorder=5,
+                    )
+                    ax.annotate(
+                        f"{ys[release_index]:.2f}",
+                        (xs[release_index], ys[release_index]),
+                        xytext=(6, label_offset), textcoords="offset points",
+                        va="top" if label_offset < 0 else "bottom",
+                        color="#a52b26", fontsize=8, fontweight="bold",
+                    )
             else:
                 ax.text(
                     0.5, 0.5, "not available / not applicable",

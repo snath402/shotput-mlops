@@ -9,6 +9,16 @@ description = "Evidence-linked shot-put video analysis and longitudinal training
 requires-python = ">=3.11"
 dependencies = ["opencv-contrib-python>=4.8","mediapipe==1.1.1",]
 
+[project.optional-dependencies]
+dashboard = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "streamlit>=1.35",
+    "requests>=2.31",
+    "pandas>=2.1",
+    "plotly>=5.18",
+]
+
 [project.scripts]
 shotput-audit = "shotput_mlops.intake:main"
 

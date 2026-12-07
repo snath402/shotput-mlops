@@ -89,6 +89,23 @@ def main() -> None:
             color=color,
             label=f"{role.title()} side — {side.title()} knee",
         )
+        release_index = min(
+            range(len(seconds)), key=lambda index: abs(seconds[index])
+        )
+        release_angle = angles[release_index]
+        if release_angle is not None and abs(seconds[release_index]) <= 0.5 / args.fps:
+            label_offset = -14 if release_angle > args.y_max - 20 else 8
+            axis.scatter(
+                [seconds[release_index]], [release_angle],
+                color=color, edgecolors="white", linewidths=0.8, zorder=5,
+            )
+            axis.annotate(
+                f"{release_angle:.1f}°",
+                (seconds[release_index], release_angle),
+                xytext=(7, label_offset), textcoords="offset points",
+                va="top" if label_offset < 0 else "bottom",
+                color=color, fontsize=9, fontweight="bold",
+            )
         axis.axvline(
             0,
             color="red",

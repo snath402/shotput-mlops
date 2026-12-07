@@ -76,14 +76,20 @@ def inspect_video(path: Path, root: Path) -> dict[str, object]:
         capture.release()
 
 
-def build_inventory(root: Path) -> list[dict[str, object]]:
-    root = root.resolve()
-    if not root.is_dir():
-        raise NotADirectoryError(f"Video directory does not exist: {root}")
+def build_inventory(source: Path) -> list[dict[str, object]]:
+    source = source.resolve()
+    if source.is_file():
+        if source.suffix.lower() not in VIDEO_SUFFIXES:
+            raise ValueError(f"Unsupported video file type: {source.suffix}")
+        return [inspect_video(source, source.parent)]
+
+    if not source.is_dir():
+        raise NotADirectoryError(f"Video file or directory does not exist: {source}")
     paths = sorted(
-        path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in VIDEO_SUFFIXES
+        path for path in source.rglob("*")
+        if path.is_file() and path.suffix.lower() in VIDEO_SUFFIXES
     )
-    return [inspect_video(path, root) for path in paths]
+    return [inspect_video(path, source) for path in paths]
 
 
 def write_inventory(rows: list[dict[str, object]], destination: Path) -> None:
@@ -96,7 +102,9 @@ def write_inventory(rows: list[dict[str, object]], destination: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Inventory shot-put training video files.")
-    parser.add_argument("video_dir", type=Path, help="Directory containing source video clips")
+    parser.add_argument(
+        "video_dir", type=Path, help="Source video file or directory containing video clips"
+    )
     parser.add_argument(
         "--output",
         type=Path,

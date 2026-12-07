@@ -1,0 +1,10 @@
+.git
+.venv
+.pytest_cache
+__pycache__
+*.py[cod]
+data/athletes
+data/local_review_catalog
+data/raw
+data/processed
+models

@@ -128,7 +128,12 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--athlete-id", required=True, help="Create a frame panel for one athlete only.")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--offsets", type=float, nargs="+", default=[-0.5, -0.25, 0.0, 0.2])
+    parser.add_argument(
+        "--offsets",
+        type=float,
+        nargs="+",
+        default=[-0.75, -0.25, 0.0, 0.25, 0.75],
+    )
     args = parser.parse_args()
 
     config_path = args.config.resolve()
@@ -146,8 +151,8 @@ def main():
     ]
     if len(selected_athletes) != 1:
         raise ValueError(f"Athlete ID not found or duplicated in config: {args.athlete_id}")
-    if len(args.offsets) != 4:
-        raise ValueError("Use exactly four offsets to keep the familiar 2x4 layout.")
+    if len(args.offsets) < 4:
+        raise ValueError("Use at least four offsets so the review captures the full release sequence.")
 
     athlete_frames = []
     for athlete in selected_athletes:
@@ -173,9 +178,12 @@ def main():
                 raise ValueError(f"FPS unavailable: {video_path}")
             snapshots = []
             for offset in args.offsets:
-                frame_index = release_frame + round(offset * fps)
-                if frame_index not in pose_by_frame or not 0 <= frame_index < frame_count:
-                    raise ValueError(f"{athlete['athlete_id']}: no tracked pose at frame {frame_index}")
+                raw_index = release_frame + round(offset * fps)
+                frame_index = max(0, min(frame_count - 1, raw_index))
+                if frame_index not in pose_by_frame:
+                    available = sorted(pose_by_frame)
+                    nearest = min(available, key=lambda value: abs(value - frame_index))
+                    frame_index = nearest
                 capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
                 ok, frame = capture.read()
                 if not ok:
@@ -193,7 +201,7 @@ def main():
             capture.release()
 
     athlete, snapshots = athlete_frames[0]
-    fig, axes = plt.subplots(1, 4, figsize=(18, 9))
+    fig, axes = plt.subplots(1, len(snapshots), figsize=(5 * len(snapshots), 9))
     fig.subplots_adjust(left=0.02, right=0.98, top=0.88, bottom=0.19, wspace=0.12)
     fig.suptitle(
         f"{athlete['athlete_id']} — individual kinetic-chain visual review\n"

@@ -11,6 +11,8 @@ from shotput_mlops.multiview import (
     normalize_camera_view,
     reconstruct_landmark_3d,
     single_view_quality,
+    camera_view_gate,
+    validate_camera_view_record,
     validate_multiview_manifest,
 )
 
@@ -78,12 +80,42 @@ class CameraViewQualityTests(unittest.TestCase):
         )
         self.assertEqual(
             single_view_quality("throw_knee_angle_deg", "unknown")["status"],
-            "qualified",
+            "insufficient_evidence",
         )
         self.assertIn(
             "not an anatomical",
             single_view_quality("throw_knee_angle_deg", None)["reason"],
         )
+
+    def test_only_human_confirmed_orthogonal_views_are_qualified(self) -> None:
+        for view in ("side", "front", "rear"):
+            quality = single_view_quality(
+                "throw_knee_angle_deg", view, camera_view_source="human_confirmed"
+            )
+            self.assertEqual(quality["status"], "qualified")
+            self.assertIn("3D anatomical", quality["reason"])
+        for view, source in (
+            ("oblique", "human_confirmed"),
+            ("unknown", "human_confirmed"),
+            ("side", "visual_estimate"),
+            ("side", None),
+        ):
+            quality = camera_view_gate(view, source)
+            self.assertEqual(quality["status"], "insufficient_evidence", (view, source))
+            self.assertIn("retained for review only", quality["reason"])
+
+    def test_validates_ingestion_camera_view_record(self) -> None:
+        validate_camera_view_record("side", "human_confirmed")
+        validate_camera_view_record("oblique", "visual_estimate")
+        validate_camera_view_record("unknown", "unknown")
+        with self.assertRaisesRegex(ValueError, "has not been recorded"):
+            validate_camera_view_record(None, None)
+        with self.assertRaisesRegex(ValueError, "camera_view must be one of"):
+            validate_camera_view_record("rear-left", "human_confirmed")
+        with self.assertRaisesRegex(ValueError, "camera_view_source must be"):
+            validate_camera_view_record("side", None)
+        with self.assertRaisesRegex(ValueError, "record who assigned the view"):
+            validate_camera_view_record("side", "unknown")
 
     def test_manual_exclusion_takes_precedence(self) -> None:
         quality = single_view_quality(

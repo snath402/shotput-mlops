@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,7 @@ try:
     from scripts.run_standing_throw_pipeline import (
         confirm_camera_view,
         confirm_throw_style,
+        main as pipeline_main,
         save_release_review_frames,
     )
 except ModuleNotFoundError as error:
@@ -70,10 +73,33 @@ class CameraViewConfirmationTests(unittest.TestCase):
                 self.assertEqual(confirm_camera_view("rear"), "rear")
             prompt.assert_not_called()
 
-    def test_noninteractive_run_preserves_unknown_view(self) -> None:
+    def test_noninteractive_run_leaves_view_unrecorded(self) -> None:
             with patch("scripts.run_standing_throw_pipeline.sys.stdin") as stdin:
                 stdin.isatty.return_value = False
-                self.assertEqual(confirm_camera_view(), "unknown")
+                self.assertIsNone(confirm_camera_view())
+
+    def test_analysis_refuses_config_without_recorded_view(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config = Path(temporary_directory) / "throw_001.json"
+            config.write_text(json.dumps({
+                "athlete_id": "athlete_001",
+                "session_id": "session_001",
+                "attempt_id": "throw_001",
+                "throw_style": "standing",
+                "protocol": "standing_power_position",
+                "video_path": "raw/throw_001.mp4",
+                "throwing_hand": "right",
+                "release_frame": 10,
+                "camera_view": None,
+                "camera_view_source": None,
+            }), encoding="utf-8")
+            with (
+                patch.object(
+                    sys, "argv", ["run_standing_throw_pipeline.py", "--config", str(config)]
+                ),
+                self.assertRaisesRegex(ValueError, "camera_view has not been recorded"),
+            ):
+                pipeline_main()
 
     def test_rejects_an_unsupported_view(self) -> None:
             with self.assertRaisesRegex(ValueError, "camera_view must be one of"):

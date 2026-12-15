@@ -11,6 +11,8 @@ import numpy as np
 
 
 CAMERA_VIEWS = {"side", "front", "rear", "oblique", "unknown"}
+_CAMERA_VIEW_CHOICES = "side, front, rear, oblique, unknown"
+CAMERA_VIEW_SOURCES = {"human_confirmed", "visual_estimate", "unknown"}
 CALIBRATION_STATES = {"validated", "unvalidated", "failed"}
 SYNCHRONIZATION_STATES = {"validated", "unvalidated", "failed"}
 VIEW_SENSITIVE_SIGNALS = {
@@ -39,30 +41,82 @@ def normalize_camera_view(value: str | None) -> str:
     return "unknown"
 
 
+def validate_camera_view_record(camera_view: object, camera_view_source: object) -> None:
+    """Reject missing or contradictory ingestion-time camera-view records."""
+    if camera_view is None:
+        raise ValueError(
+            "camera_view has not been recorded. Review the sampled frames and set "
+            f"camera_view to one of: {_CAMERA_VIEW_CHOICES} "
+            "(use unknown when the view cannot be determined)."
+        )
+    if camera_view not in CAMERA_VIEWS:
+        raise ValueError(f"camera_view must be one of: {_CAMERA_VIEW_CHOICES}")
+    if camera_view_source not in CAMERA_VIEW_SOURCES:
+        raise ValueError(
+            "camera_view_source must be human_confirmed, visual_estimate, or unknown."
+        )
+    if camera_view != "unknown" and camera_view_source == "unknown":
+        raise ValueError(
+            f"camera_view is {camera_view} but camera_view_source is unknown; record "
+            "who assigned the view (human_confirmed or visual_estimate)."
+        )
+
+
+def camera_view_gate(
+    camera_view: str | None, camera_view_source: str | None = None,
+) -> dict[str, str]:
+    """Gate single-view measurements on a human-confirmed, interpretable view.
+
+    Only a human-confirmed side, front, or rear view yields qualified 2D
+    projections. Oblique, unknown, and unconfirmed views are preserved as
+    recorded and reported as insufficient evidence; raw values may be retained.
+    """
+    view = normalize_camera_view(camera_view)
+    if view == "unknown":
+        return {
+            "status": "insufficient_evidence",
+            "reason": (
+                "Camera view is unknown; raw 2D image-plane values are retained for "
+                "review only and are not an anatomical or 3D measurement."
+            ),
+        }
+    if view == "oblique":
+        return {
+            "status": "insufficient_evidence",
+            "reason": (
+                "Oblique camera projection; raw 2D image-plane values are retained "
+                "for review only and are not an anatomical or 3D measurement."
+            ),
+        }
+    if camera_view_source != "human_confirmed":
+        source = (camera_view_source or "not recorded").replace("_", " ")
+        return {
+            "status": "insufficient_evidence",
+            "reason": (
+                f"Camera view {view} is not human-confirmed (source: {source}); "
+                "raw 2D image-plane values are retained for review only."
+            ),
+        }
+    return {
+        "status": "qualified",
+        "reason": (
+            f"Camera view is human-confirmed as {view}; this remains a 2D "
+            "image-plane projection, not a 3D anatomical measurement."
+        ),
+    }
+
+
 def single_view_quality(
-    signal: str, camera_view: str | None, excluded_reason: str | None = None,
+    signal: str,
+    camera_view: str | None,
+    excluded_reason: str | None = None,
+    camera_view_source: str | None = None,
 ) -> dict[str, str]:
     if signal not in VIEW_SENSITIVE_SIGNALS:
         raise ValueError(f"Unknown view-sensitive signal: {signal}")
     if excluded_reason:
         return {"status": "insufficient_evidence", "reason": excluded_reason}
-    view = normalize_camera_view(camera_view)
-    if view == "unknown":
-        reason = (
-            "Camera view is unknown; this is only a 2D image-plane proxy, "
-            "not an anatomical or 3D measurement."
-        )
-    elif view == "oblique":
-        reason = (
-            "Oblique camera projection is retained as a 2D image-plane proxy; "
-            "it does not establish an anatomical or 3D measurement."
-        )
-    else:
-        reason = (
-            f"Camera view is recorded as {view}; this remains a 2D image-plane "
-            "projection, not a 3D anatomical measurement."
-        )
-    return {"status": "qualified", "reason": reason}
+    return camera_view_gate(camera_view, camera_view_source)
 
 
 @dataclass(frozen=True)

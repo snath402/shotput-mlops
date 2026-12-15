@@ -31,8 +31,12 @@ side, front, or rear view based on pose outputs.
 | Rule evidence | Qualified visual evidence only | Qualified visual evidence only | Qualified visual evidence only | Qualified visual evidence only | Insufficient where coverage is not demonstrated | Perspective overlap is not proof of contact; findings require frame evidence and human adjudication. |
 | 3D pose | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | A single view cannot provide validated 3D reconstruction, regardless of camera label. |
 
-For the current API, computed one-camera angles and image-motion signals are returned
-as **qualified** projections with a camera-view-specific reason. A review profile's
+For the current API and reports, computed one-camera angles and image-motion signals
+are returned as **qualified** projections only when the camera view is human-confirmed
+as side, front, or rear. Oblique, unknown, and unconfirmed (`visual_estimate` or
+unrecorded) views return **insufficient evidence** with the raw values retained for
+review. The standing-throw pipeline will not analyze an attempt until its camera view
+and view source are recorded at ingestion; no automatic view classifier is used. A review profile's
 `excluded_signals` overrides that status and suppresses the signal. This preserves
 raw review evidence without presenting it as an anatomical measurement.
 

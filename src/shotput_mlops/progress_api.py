@@ -410,7 +410,8 @@ class ProjectProgress:
                 "camera_view_category": review_profile["camera_view_category"],
                 "excluded_signals": excluded_signals,
                 "measurement_quality_notice": single_view_quality(
-                    KNEE_FIELDS[0], review_profile["camera_view"]
+                    KNEE_FIELDS[0], review_profile["camera_view"],
+                    camera_view_source=review_profile["camera_view_source"],
                 )["reason"],
                 "unavailable_reason": "Kinetic-chain signal CSV is not available.",
                 "knee_angles": [],
@@ -444,7 +445,8 @@ class ProjectProgress:
                 "camera_view_category": review_profile["camera_view_category"],
                 "excluded_signals": excluded_signals,
                 "measurement_quality_notice": single_view_quality(
-                    KNEE_FIELDS[0], review_profile["camera_view"]
+                    KNEE_FIELDS[0], review_profile["camera_view"],
+                    camera_view_source=review_profile["camera_view_source"],
                 )["reason"],
                 "unavailable_reason": (
                     "No usable release-aligned samples were found in the "
@@ -482,7 +484,8 @@ class ProjectProgress:
 
         def summarize(field: str, label: str, *, absolute: bool = False) -> dict[str, Any]:
             measurement_quality = single_view_quality(
-                field, review_profile["camera_view"], excluded_signals.get(field)
+                field, review_profile["camera_view"], excluded_signals.get(field),
+                camera_view_source=review_profile["camera_view_source"],
             )
             if field in excluded_signals:
                 return {
@@ -674,7 +677,8 @@ class ProjectProgress:
             ),
             "excluded_signals": excluded_signals,
             "measurement_quality_notice": single_view_quality(
-                KNEE_FIELDS[0], review_profile["camera_view"]
+                KNEE_FIELDS[0], review_profile["camera_view"],
+                camera_view_source=review_profile["camera_view_source"],
             )["reason"],
             "knee_angles": knee_angles,
             "kinetic_chain": kinetic_chain,

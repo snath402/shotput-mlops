@@ -12,6 +12,8 @@ from pathlib import Path
 
 import cv2
 
+from shotput_mlops.multiview import camera_view_gate, validate_camera_view_record
+
 THROW_STYLES = ("standing", "half_glide", "half_spin", "rotational", "other")
 CAMERA_VIEWS = ("side", "front", "rear", "oblique", "unknown")
 
@@ -42,13 +44,14 @@ def confirm_throw_style(value: str | None = None) -> str | None:
         print(f"Choose one of: {', '.join(THROW_STYLES)}")
 
 
-def confirm_camera_view(value: str | None = None) -> str:
+def confirm_camera_view(value: str | None = None) -> str | None:
     if value is not None:
         if value not in CAMERA_VIEWS:
             raise ValueError(f"camera_view must be one of: {', '.join(CAMERA_VIEWS)}")
         return value
     if not sys.stdin.isatty():
-        return "unknown"
+        # Leave the view unrecorded so analysis stays blocked until a person sets it.
+        return None
 
     print("Record the camera view from the sampled review frames.")
     print(f"Options: {', '.join(CAMERA_VIEWS)}")
@@ -208,7 +211,8 @@ def prepare_new_attempt(
         "throw_style": throw_style,
         "camera_view": camera_view,
         "camera_view_source": (
-            "human_confirmed" if camera_view != "unknown" else "unknown"
+            None if camera_view is None
+            else "human_confirmed" if camera_view != "unknown" else "unknown"
         ),
         "protocol": (
             "standing_power_position" if throw_style == "standing" else None
@@ -224,6 +228,12 @@ def prepare_new_attempt(
     config_path.write_text(json.dumps(starter, indent=2), encoding="utf-8")
     print(f"\nPreparation complete. Starter config: {config_path}")
     print(f"Review sampled images in: {frame_dir}")
+    if camera_view is None:
+        print(
+            "Record camera_view from the sampled images before running analysis "
+            f"({', '.join(CAMERA_VIEWS)}), and set camera_view_source to "
+            "human_confirmed (or unknown when camera_view is unknown)."
+        )
     if throw_style is None:
         print("Confirm throw_style in the JSON before running analysis.")
         return
@@ -271,16 +281,10 @@ def main() -> None:
         )
     if throw_style is None and config.get("protocol") != "standing_power_position":
         raise ValueError("Confirm throw_style as standing before running analysis.")
-    camera_view = config.get("camera_view", "unknown")
-    if camera_view not in CAMERA_VIEWS:
-        raise ValueError(f"camera_view must be one of: {', '.join(CAMERA_VIEWS)}")
-    camera_view_source = config.get("camera_view_source", "unknown")
-    if camera_view_source not in (
-        "human_confirmed", "visual_estimate", "unknown",
-    ):
-        raise ValueError(
-            "camera_view_source must be human_confirmed, visual_estimate, or unknown."
-        )
+    camera_view = config.get("camera_view")
+    camera_view_source = config.get("camera_view_source")
+    validate_camera_view_record(camera_view, camera_view_source)
+    view_gate = camera_view_gate(camera_view, camera_view_source)
     if config["protocol"] != "standing_power_position":
         raise ValueError("This pipeline currently supports standing_power_position only.")
     if config["throwing_hand"] not in ("left", "right"):
@@ -389,11 +393,9 @@ def main() -> None:
         "hip_proxy_csv": str(hip_csv.relative_to(attempt_dir)).replace("\\", "/"),
         "exclude_landmarks": config.get("exclude_landmarks", []),
         "limb_note": str(config.get("limb_notes", "")),
+        "camera_view": camera_view,
+        "camera_view_source": camera_view_source,
     }
-    if "camera_view" in config:
-        athlete_runtime["camera_view"] = camera_view
-    if "camera_view_source" in config:
-        athlete_runtime["camera_view_source"] = camera_view_source
     runtime = {
         "pipeline_version": 2,
         "source_video_sha256": sha256_file(video),
@@ -418,6 +420,12 @@ def main() -> None:
         f"{width}x{height} | {fps:.3f} FPS | {frame_count} frames"
     )
     print(f"Human-confirmed release: {release}; analysis window: {start}-{end}")
+    print(
+        f"Camera view: {camera_view} ({camera_view_source.replace('_', ' ')}); "
+        f"view-sensitive measurements: {view_gate['status'].replace('_', ' ')}"
+    )
+    if view_gate["status"] != "qualified":
+        print(f"Note: {view_gate['reason']}")
 
     if inventory.is_file():
         print(f"1/8 Reusing prepared inventory: {inventory}")
@@ -489,6 +497,7 @@ def main() -> None:
         "throwing_hand": hand,
         "camera_view": camera_view,
         "camera_view_source": camera_view_source,
+        "camera_view_gate": view_gate,
         "release_frame": release,
         "video": str(video.relative_to(root)).replace("\\", "/"),
         "video_sha256": sha256_file(video),

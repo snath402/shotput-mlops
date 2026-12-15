@@ -241,7 +241,7 @@ def main() -> None:
     note_html = f"<p class='muted'>{note_safe}</p>" if note_safe else ""
     view_review_html = ""
     view_quality = single_view_quality(
-        "throw_knee_angle_deg", camera_view
+        "throw_knee_angle_deg", camera_view, camera_view_source=camera_view_source
     )
     if camera_view or excluded_signals:
         review_items = []
@@ -255,7 +255,8 @@ def main() -> None:
                 f"{html.escape(camera_view_source.replace('_', ' '))}</li>"
             )
         review_items.append(
-            "<li><strong>Measurement qualification:</strong> "
+            "<li><strong>Measurement qualification ("
+            f"{html.escape(view_quality['status'].replace('_', ' '))}):</strong> "
             f"{html.escape(view_quality['reason'])}</li>"
         )
         review_items.extend(

@@ -288,8 +288,9 @@ class ProgressApiTests(unittest.TestCase):
         )
         self.assertEqual(summary["camera_view_category"], "unknown")
         self.assertEqual(
-            summary["knee_angles"][0]["quality_status"], "qualified"
+            summary["knee_angles"][0]["quality_status"], "insufficient_evidence"
         )
+        self.assertEqual(summary["knee_angles"][0]["release_value"], 155)
         self.assertIn(
             "not an anatomical",
             summary["knee_angles"][0]["quality_reason"],
@@ -298,7 +299,7 @@ class ProgressApiTests(unittest.TestCase):
             summary["hip_shoulder_separation"]["hip_proxy_quality"]["usable_at_release"]
         )
         separation = summary["hip_shoulder_separation"]
-        self.assertEqual(separation["quality_status"], "qualified")
+        self.assertEqual(separation["quality_status"], "insufficient_evidence")
         self.assertEqual(separation["samples"], 1)
         self.assertEqual(separation["range_min"], 20)
         self.assertEqual(separation["range_max"], 20)
@@ -354,6 +355,23 @@ class ProgressApiTests(unittest.TestCase):
         self.assertEqual(review["camera_view_source"], "human_confirmed")
         self.assertEqual(review["camera_view_category"], "side")
         self.assertEqual(review["knee_angles"][0]["quality_status"], "qualified")
+
+    def test_unconfirmed_view_is_not_qualified(self) -> None:
+        annotations = self.processed.parent / "annotations"
+        annotations.mkdir()
+        (annotations / "throw_001.json").write_text(json.dumps({
+            "camera_view": "side",
+            "camera_view_source": "visual_estimate",
+        }), encoding="utf-8")
+
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        knee = review["knee_angles"][0]
+        self.assertEqual(knee["quality_status"], "insufficient_evidence")
+        self.assertIn("not human-confirmed", knee["quality_reason"])
+        self.assertEqual(knee["release_value"], 155)
 
     def test_review_profile_excludes_view_sensitive_angle_series(self) -> None:
         reason = "Not assessed: rear-oblique camera projection."

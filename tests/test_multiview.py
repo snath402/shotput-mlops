@@ -13,6 +13,7 @@ from shotput_mlops.multiview import (
     single_view_quality,
     camera_view_gate,
     validate_camera_view_record,
+    release_event_quality,
     validate_multiview_manifest,
 )
 
@@ -177,7 +178,30 @@ class MultiViewManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "relative and remain inside"):
             validate_multiview_manifest(manifest)
 
+class ReleaseEventQualityTests(unittest.TestCase):
+    def test_manifest_release_is_available(self) -> None:
+        quality = release_event_quality(407, 407)
+        self.assertEqual(quality["status"], "available")
+        self.assertIn("not a release-speed", quality["reason"])
 
+    def test_manifest_without_csv_is_available(self) -> None:
+        self.assertEqual(release_event_quality(407, None)["status"], "available")
+
+    def test_mismatch_between_manifest_and_csv_is_flagged(self) -> None:
+        quality = release_event_quality(407, 410)
+        self.assertEqual(quality["status"], "insufficient_evidence")
+        self.assertIn("407", quality["reason"])
+        self.assertIn("410", quality["reason"])
+
+    def test_legacy_csv_release_is_not_treated_as_confirmed(self) -> None:
+        quality = release_event_quality(None, 407)
+        self.assertEqual(quality["status"], "insufficient_evidence")
+        self.assertIn("legacy", quality["reason"])
+
+    def test_missing_release_is_insufficient(self) -> None:
+        quality = release_event_quality(None, None)
+        self.assertEqual(quality["status"], "insufficient_evidence")
+        self.assertEqual(quality["reason"], "No release frame is recorded.")
 class TriangulationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cameras = {

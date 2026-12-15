@@ -105,6 +105,44 @@ def camera_view_gate(
         ),
     }
 
+def release_event_quality(
+    manifest_frame: int | None, csv_frame: int | None,
+) -> dict[str, str]:
+    """Gate the release event on recorded human confirmation.
+
+    Only the pipeline manifest proves confirmation, because the pipeline refuses
+    to run without a human-entered release frame. A signal CSV stores the value
+    without provenance, so it can corroborate a manifest but not replace it.
+    """
+    if manifest_frame is not None:
+        if csv_frame is not None and csv_frame != manifest_frame:
+            return {
+                "status": "insufficient_evidence",
+                "reason": (
+                    f"Release frame differs between the pipeline manifest "
+                    f"({manifest_frame}) and the signal CSV ({csv_frame}); "
+                    "outputs may be stale or from a different run."
+                ),
+            }
+        return {
+            "status": "available",
+            "reason": (
+                "Human-confirmed release frame recorded by the pipeline. A release "
+                "frame is not a release-speed or release-angle estimate."
+            ),
+        }
+    if csv_frame is not None:
+        return {
+            "status": "insufficient_evidence",
+            "reason": (
+                "Release frame recovered from a legacy signal CSV; human "
+                "confirmation is not recorded."
+            ),
+        }
+    return {
+        "status": "insufficient_evidence",
+        "reason": "No release frame is recorded.",
+    }
 
 def single_view_quality(
     signal: str,

@@ -11,7 +11,9 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from shotput_mlops.multiview import normalize_camera_view, single_view_quality
+from shotput_mlops.multiview import ( 
+    normalize_camera_view, release_event_quality,single_view_quality, 
+    )
 
 
 ASSET_SUFFIXES = {
@@ -247,6 +249,11 @@ class ProjectProgress:
                     release_frame = self._release_from_signals(signals_path)
                     if release_frame is not None:
                         release_source = "kinetic-chain signal CSV"
+                csv_release_frame = self._release_from_signals(signals_path)
+                release_quality = release_event_quality(
+                    manifest.get("release_frame"), csv_release_frame
+                )
+
                 attempt_id = str(manifest.get("attempt_id") or stem)
                 assets = {
                     asset: (processed / f"{stem}{suffix}").is_file()
@@ -267,6 +274,7 @@ class ProjectProgress:
                     ),
                     "release_frame": release_frame,
                     "release_frame_source": release_source,
+                    "release_frame_quality": release_quality,
                     "assets": assets,
                 })
         return attempts

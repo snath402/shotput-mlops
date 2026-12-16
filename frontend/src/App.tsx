@@ -3,6 +3,7 @@ import './App.css'
 import OverviewPage from './pages/OverviewPage'
 import BacklogPage from './pages/BacklogPage'
 import AttemptsPage from './pages/AttemptsPage'
+import AttemptDetailPage from './pages/AttemptDetailPage'
 
 function ComingSoon({ title }: { title: string }) {
   return <><h1>{title}</h1><p className="muted">Coming next.</p></>
@@ -23,6 +24,10 @@ export default function App() {
           <Route path="/" element={<OverviewPage />} />
           <Route path="/backlog" element={<BacklogPage />} />
           <Route path="/attempts" element={<AttemptsPage />} />
+          <Route
+            path="/attempts/:athleteId/:sessionId/:technique/:attemptId"
+            element={<AttemptDetailPage />}
+          />
           <Route path="/progress" element={<ComingSoon title="Progress log" />} />
         </Routes>
       </main>

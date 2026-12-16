@@ -1,5 +1,7 @@
+import { Link } from 'react-router'
 import { useApi } from '../api'
 import StatusBadge from '../components/StatusBadge'
+
 
 type Attempt = {
   athlete_id: string
@@ -34,7 +36,11 @@ export default function AttemptsPage() {
               <span className="athlete">{attempt.athlete_id.replace('_', ' ')}</span>
               <span className={`pill pill-${attempt.status}`}>{attempt.status}</span>
             </header>
-            <h2 className="card-title">{attempt.attempt_id}</h2>
+            <h2 className="card-title">
+              <Link to={`/attempts/${attempt.athlete_id}/${attempt.session_id}/${attempt.technique}/${attempt.attempt_id}`}>
+                {attempt.attempt_id}
+              </Link>
+            </h2>
             <p className="muted">{attempt.technique.replaceAll('_', ' ')} · {attempt.session_id}</p>
             {!attempt.technique_supported && (
               <p className="warning">

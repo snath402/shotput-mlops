@@ -356,6 +356,22 @@ class ProgressApiTests(unittest.TestCase):
         self.assertEqual(review["camera_view_category"], "side")
         self.assertEqual(review["knee_angles"][0]["quality_status"], "qualified")
 
+
+    def test_flags_attempts_with_unsupported_technique(self) -> None:
+        annotations = self.processed.parent / "annotations"
+        annotations.mkdir()
+        (annotations / "throw_001.json").write_text(
+            json.dumps({"throw_style": "rotational"}), encoding="utf-8"
+        )
+        attempt = self.client.get("/api/attempts").json()[0]
+        self.assertEqual(attempt["throw_style"], "rotational")
+        self.assertFalse(attempt["technique_supported"])
+
+    def test_attempt_without_throw_style_stays_supported(self) -> None:
+        attempt = self.client.get("/api/attempts").json()[0]
+        self.assertIsNone(attempt["throw_style"])
+        self.assertTrue(attempt["technique_supported"])
+
     def test_unconfirmed_view_is_not_qualified(self) -> None:
         annotations = self.processed.parent / "annotations"
         annotations.mkdir()

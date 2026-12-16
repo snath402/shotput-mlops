@@ -5,6 +5,8 @@ type Attempt = {
   athlete_id: string
   session_id: string
   technique: string
+  throw_style: string
+  technique_supported: boolean
   attempt_id: string
   status: string
   manifest_status: string
@@ -25,7 +27,7 @@ export default function AttemptsPage() {
       <section className="cards">
         {data.map((attempt) => (
           <article
-            className="card"
+            className={attempt.technique_supported ? 'card' : 'card card-unsupported'}
             key={`${attempt.athlete_id}/${attempt.session_id}/${attempt.technique}/${attempt.attempt_id}`}
           >
             <header className="card-head">
@@ -34,6 +36,12 @@ export default function AttemptsPage() {
             </header>
             <h2 className="card-title">{attempt.attempt_id}</h2>
             <p className="muted">{attempt.technique.replaceAll('_', ' ')} · {attempt.session_id}</p>
+            {!attempt.technique_supported && (
+              <p className="warning">
+                ⚠ Technique not supported by this pipeline ({attempt.throw_style?.replaceAll('_', ' ')}).
+                Measurements use standing-throw logic and are not valid.
+              </p>
+            )}
             <dl className="facts">
               <dt>Release frame</dt>
               <dd>

@@ -95,3 +95,6 @@
 .badge-available, .badge-qualified { background: #16a34a; }
 .badge-insufficient_evidence { background: #d97706; }
 .badge-unavailable { background: #64748b; }
+
+.card-unsupported { border-top-color: #dc2626; background: #fff7f7; }
+.warning { margin: 0.6rem 0 0; padding: 0.5rem 0.7rem; border-radius: 10px; background: #fee2e2; color: #991b1b; font-size: 0.82rem; font-weight: 600; }

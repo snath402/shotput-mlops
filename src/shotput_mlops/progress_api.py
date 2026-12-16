@@ -182,6 +182,14 @@ class ProjectProgress:
             "camera_view_source": camera_view_source,
         }
 
+    @staticmethod
+    def _read_throw_style(path: Path) -> str | None:
+        if not path.is_file():
+            return None
+        config = json.loads(path.read_text(encoding="utf-8"))
+        style = config.get("throw_style") if isinstance(config, dict) else None
+        return style if isinstance(style, str) else None
+
     def _hip_proxy_path(
         self, processed: Path, stem: str, manifest: dict[str, Any],
     ) -> Path | None:
@@ -253,6 +261,10 @@ class ProjectProgress:
                 release_quality = release_event_quality(
                     manifest.get("release_frame"), csv_release_frame
                 )
+                throw_style = self._read_throw_style(
+                    processed.parent / "annotations" / f"{stem}.json"
+                )
+                technique_supported = throw_style in (None, "standing")
 
                 attempt_id = str(manifest.get("attempt_id") or stem)
                 assets = {
@@ -275,6 +287,8 @@ class ProjectProgress:
                     "release_frame": release_frame,
                     "release_frame_source": release_source,
                     "release_frame_quality": release_quality,
+                    "throw_style": throw_style,
+                    "technique_supported": technique_supported,
                     "assets": assets,
                 })
         return attempts

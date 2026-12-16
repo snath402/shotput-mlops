@@ -42,3 +42,32 @@
 .tile-pink   { background: #db2777; }
 
 .error { color: #dc2626; font-weight: 600; }
+
+.layout { display: flex; min-height: 100vh; }
+.layout .page { flex: 1; margin: 0; max-width: none; }
+
+.sidebar {
+  width: 220px; flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 0.25rem;
+  padding: 1.5rem 1rem;
+  background: linear-gradient(180deg, #1e1b4b 0%, #312e81 100%);
+}
+.brand { color: white; font-weight: 700; font-size: 1.1rem; margin-bottom: 1rem; }
+.sidebar a {
+  color: #c7d2fe; text-decoration: none;
+  padding: 0.6rem 0.8rem; border-radius: 10px;
+}
+.sidebar a:hover { background: rgba(255, 255, 255, 0.08); }
+.sidebar a.active { background: #f7931e; color: white; font-weight: 600; }
+
+.filters { display: flex; gap: 0.5rem; margin: 1rem 0; }
+.chip { border: 1px solid #94a3b8; background: transparent; padding: 0.35rem 0.9rem; border-radius: 999px; cursor: pointer; }
+.chip-active { background: #2563eb; border-color: #2563eb; color: white; }
+
+.table { width: 100%; border-collapse: collapse; }
+.table th, .table td { padding: 0.6rem 0.75rem; border-bottom: 1px solid rgba(148, 163, 184, 0.3); vertical-align: top; }
+.table th { text-align: left; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.status { padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; color: white; white-space: nowrap; }
+.status-done { background: #16a34a; }
+.status-todo { background: #d97706; }
+.muted { opacity: 0.65; font-size: 0.85rem; }

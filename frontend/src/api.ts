@@ -8,7 +8,7 @@ export function useApi<T>(path: string) {
 
   useEffect(() => {
     let cancelled = false
-    fetch(path)
+    fetch(path, { credentials: 'include' })
         .then((response) => {
             if (!response.ok) throw new Error(`API returned ${response.status}`)
                 return response.json() as Promise<T>

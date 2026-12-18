@@ -237,9 +237,36 @@ class ProgressApiTests(unittest.TestCase):
                 "angle_usable": "False",
                 "angle_quality": "hip_span_small",
             })
-        self.client = TestClient(create_app(self.root))
+        app = create_app(self.root)
+        app.state.auth.create_user(
+            "admin",
+            "test-password",
+            "admin",
+            display_name="Test Admin",
+        )
+        app.state.auth.create_user(
+            "athlete001",
+            "test-password",
+            "athlete",
+            athlete_id="athlete_001",
+            display_name="Athlete 001",
+        )
+        app.state.auth.create_user(
+            "athlete002",
+            "test-password",
+            "athlete",
+            athlete_id="athlete_002",
+            display_name="Athlete 002",
+        )
+        self.client = TestClient(app)
+        login = self.client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "test-password"},
+        )
+        self.assertEqual(login.status_code, 200)
 
     def tearDown(self) -> None:
+        self.client.close()
         self.temporary_directory.cleanup()
 
     def test_overview_combines_backlog_progress_and_attempts(self) -> None:
@@ -525,6 +552,41 @@ class ProgressApiTests(unittest.TestCase):
                 "/api/attempts/athlete_001/session_001/standing_power_position"
                 "/throw_001/insights"
             )
+
+    def test_athlete_cannot_view_another_athletes_attempt(self) -> None:
+        login = self.client.post(
+            "/api/auth/login",
+            json={"username": "athlete002", "password": "test-password"},
+        )
+        self.assertEqual(login.status_code, 200)
+
+        attempts = self.client.get("/api/attempts")
+        self.assertEqual(attempts.status_code, 200)
+        self.assertEqual(attempts.json(), [])
+
+        denied = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        denied_asset = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/assets/knee_angles"
+        )
+        self.assertEqual(denied_asset.status_code, 403)
+
+    def test_athlete001_only_sees_own_attempts(self) -> None:
+        login = self.client.post(
+            "/api/auth/login",
+            json={"username": "athlete001", "password": "test-password"},
+        )
+        self.assertEqual(login.status_code, 200)
+
+        attempts = self.client.get("/api/attempts")
+        self.assertEqual(attempts.status_code, 200)
+        self.assertEqual(len(attempts.json()), 1)
+        self.assertEqual(attempts.json()[0]["athlete_id"], "athlete_001")
 
 
 if __name__ == "__main__":

@@ -3,17 +3,35 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import mimetypes
 import os
-from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+import cv2
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from shotput_mlops.multiview import ( 
-    normalize_camera_view, release_event_quality,single_view_quality, 
-    )
+from shotput_mlops.auth import AuthStore, User
+from shotput_mlops.workflow_store import WorkflowStore
+
+from shotput_mlops.multiview import (
+    CAMERA_VIEWS,
+    normalize_camera_view,
+    release_event_quality,
+    single_view_quality,
+    validate_camera_view_record,
+)
 
 
 ASSET_SUFFIXES = {
@@ -50,6 +68,14 @@ SIGNAL_UNITS = {
 KNEE_FIELDS = ("throw_knee_angle_deg", "support_knee_angle_deg")
 SEPARATION_FIELD = "shoulder_pelvis_separation_signed_deg"
 SEPARATION_ABS_FIELD = "shoulder_pelvis_separation_abs_deg"
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+THROW_STYLE_TECHNIQUES = {
+    "standing": "standing_power_position",
+    "half_glide": "half_glide",
+    "half_spin": "half_spin",
+    "rotational": "rotational",
+    "other": "other",
+}
 
 
 class ProjectProgress:
@@ -748,38 +774,812 @@ class ProjectProgress:
         raise HTTPException(status_code=404, detail="Attempt not found")
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UploadReviewRequest(BaseModel):
+    camera_view: str = Field(pattern=r"^(side|front|rear|oblique|unknown)$")
+    release_frame: int | None = Field(default=None, ge=0)
+
+
+class UserCreateRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=256)
+    role: str = Field(pattern=r"^(admin|coach|athlete)$")
+    athlete_id: str | None = Field(default=None, min_length=1, max_length=64)
+    display_name: str = Field(min_length=1, max_length=100)
+
+
+class CoachAssignmentRequest(BaseModel):
+    coach_user_id: int = Field(gt=0)
+    athlete_id: str = Field(min_length=1, max_length=64)
+
+
 def create_app(project_root: Path | None = None) -> FastAPI:
-    root = project_root or Path(
+    root = (project_root or Path(
         os.environ.get("SHOTPUT_PROJECT_ROOT", Path(__file__).resolve().parents[2])
-    )
+    )).resolve()
     progress = ProjectProgress(root)
+    auth = AuthStore(
+        root / "data" / "auth" / "users.sqlite3",
+        os.environ.get("SHOTPUT_SESSION_SECRET"),
+    )
+    workflows = WorkflowStore(auth.db_path)
+    demo_mode = os.environ.get("SHOTPUT_DEMO_MODE", "").lower() in {
+        "1", "true", "yes",
+    }
+    if demo_mode:
+        demo_accounts = (
+            ("demo-admin", "SHOTPUT_DEMO_ADMIN_PASSWORD", "admin", None, "Demo Admin"),
+            ("demo-coach", "SHOTPUT_DEMO_COACH_PASSWORD", "coach", None, "Demo Coach"),
+            (
+                "demo-athlete", "SHOTPUT_DEMO_ATHLETE_PASSWORD", "athlete",
+                "athlete_demo", "Demo Athlete",
+            ),
+        )
+        existing_usernames = {
+            item["username"] for item in auth.list_users()
+        }
+        accounts_to_create = [
+            account for account in demo_accounts
+            if account[0] not in existing_usernames
+        ]
+        for _, password_key, _, _, _ in accounts_to_create:
+            password = os.environ.get(password_key)
+            if not password or len(password) < 12:
+                raise RuntimeError(
+                    f"{password_key} must be set to at least 12 characters in demo mode"
+                )
+        passwords = {
+            username: os.environ[password_key]
+            for username, password_key, _, _, _ in accounts_to_create
+        }
+
+        from shotput_mlops.demo_seed import seed_demo_data
+
+        seed_demo_data(root)
+        for username, _, role, athlete_id, display_name in accounts_to_create:
+            auth.create_user(
+                username, passwords[username], role, athlete_id, display_name,
+            )
     app = FastAPI(
         title="Shotput MLOps Progress API",
-        description="Read-only local project progress and curated review artifacts.",
+        description="Authenticated project progress, upload workflows, and review artifacts.",
         version="1.0.0",
     )
     app.state.progress = progress
+    app.state.auth = auth
+    app.state.workflows = workflows
+
+    def current_user(request: Request) -> User:
+        user = auth.get_session_user(request.cookies.get("shotput_session"))
+        if user is None:
+            raise HTTPException(status_code=401, detail="Login required")
+        return user
+
+    def require_coach(request: Request) -> User:
+        user = current_user(request)
+        if user.role not in {"admin", "coach"}:
+            raise HTTPException(status_code=403, detail="Coach or admin access required")
+        return user
+
+    def require_admin(request: Request) -> User:
+        user = current_user(request)
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="Admin access required")
+        return user
+
+    def scope_attempts(request: Request) -> list[dict[str, Any]]:
+        user = current_user(request)
+        attempts = progress.attempts()
+        if user.role == "athlete":
+            attempts = [
+                attempt for attempt in attempts
+                if attempt["athlete_id"] == user.athlete_id
+            ]
+        return attempts
+
+    def require_attempt_scope(
+        request: Request, athlete_id: str,
+    ) -> User:
+        user = current_user(request)
+        if user.role == "athlete" and user.athlete_id != athlete_id:
+            raise HTTPException(status_code=403, detail="Attempt access denied")
+        return user
+
+    def require_entry_scope(request: Request, entry: dict[str, Any]) -> User:
+        user = current_user(request)
+        if user.role == "athlete" and user.athlete_id != entry["athlete_id"]:
+            raise HTTPException(status_code=403, detail="Entry access denied")
+        return user
+
+    def entry_file(entry: dict[str, Any], field: str) -> Path:
+        path = (root / str(entry[field])).resolve()
+        try:
+            path.relative_to(root.resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Entry file not found") from exc
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Entry file not found")
+        return path
+
+    def attempt_video_path(attempt: dict[str, Any]) -> Path:
+        athlete_id = str(attempt["athlete_id"])
+        session_id = str(attempt["session_id"])
+        technique = str(attempt["technique"])
+        stem = str(attempt["artifact_stem"])
+        attempt_dir = (
+            root / "data" / "athletes" / athlete_id / session_id / technique
+        ).resolve()
+        annotation_path = attempt_dir / "annotations" / f"{stem}.json"
+        if not annotation_path.is_file():
+            raise HTTPException(status_code=404, detail="Source video not found")
+        config = json.loads(annotation_path.read_text(encoding="utf-8"))
+        video_value = config.get("video_path") if isinstance(config, dict) else None
+        if not isinstance(video_value, str) or not video_value.strip():
+            raise HTTPException(status_code=404, detail="Source video not found")
+        raw_dir = (attempt_dir / "raw").resolve()
+        video_value_path = Path(video_value)
+        video_path = (
+            video_value_path if video_value_path.is_absolute()
+            else (root / video_value_path)
+        ).resolve()
+        try:
+            video_path.relative_to(raw_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Source video not found") from exc
+        if video_path.suffix.lower() not in VIDEO_SUFFIXES or not video_path.is_file():
+            raise HTTPException(status_code=404, detail="Source video not found")
+        return video_path
+
+    def has_attempt_video(attempt: dict[str, Any]) -> bool:
+        try:
+            attempt_video_path(attempt)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return True
+
+    def legacy_entry_id(attempt: dict[str, Any]) -> str:
+        identity = "|".join(
+            str(attempt[field])
+            for field in ("athlete_id", "session_id", "technique", "attempt_id")
+        )
+        return "legacy_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
+    def legacy_entry_date(attempt: dict[str, Any]) -> tuple[str, str]:
+        config_path = (
+            root / "data" / "athletes" / str(attempt["athlete_id"])
+            / str(attempt["session_id"]) / str(attempt["technique"]) / "annotations"
+            / f'{attempt["artifact_stem"]}.json'
+        )
+        if config_path.is_file():
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(config, dict):
+                configured_date = config.get("entry_date") or config.get("date")
+                if isinstance(configured_date, str):
+                    try:
+                        return date.fromisoformat(configured_date).isoformat(), "annotation"
+                    except ValueError:
+                        pass
+        review_path = (
+            root / "data" / "athletes" / str(attempt["athlete_id"])
+            / str(attempt["session_id"]) / str(attempt["technique"]) / "processed"
+            / f'{attempt["artifact_stem"]}_athlete_review.html'
+        )
+        if review_path.is_file():
+            return (
+                datetime.fromtimestamp(review_path.stat().st_mtime, timezone.utc)
+                .date().isoformat(),
+                "artifact timestamp",
+            )
+        return "unknown", "unknown"
+
+    def run_pipeline(entry_id: str) -> None:
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise RuntimeError(f"Upload entry disappeared before pipeline run: {entry_id}")
+        config_path = entry_file(entry, "config_relpath")
+        script_path = Path(__file__).resolve().parents[2] / "scripts" / (
+            "run_standing_throw_pipeline.py"
+        )
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(script_path),
+                    "--config",
+                    str(config_path),
+                ],
+                cwd=str(root),
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60 * 60,
+            )
+        except subprocess.CalledProcessError as exc:
+            details = (exc.stderr or exc.stdout or str(exc))[-4000:]
+            workflows.update_status(entry_id, "failed", details)
+        except (OSError, subprocess.SubprocessError) as exc:
+            workflows.update_status(entry_id, "failed", str(exc))
+        else:
+            workflows.update_status(entry_id, "complete")
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.post("/api/auth/login")
+    def login(payload: LoginRequest):
+        user = auth.authenticate(payload.username, payload.password)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+        token = auth.create_session(user)
+        response = JSONResponse(content={
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "athlete_id": user.athlete_id,
+            "display_name": user.display_name,
+        })
+        secure = os.environ.get("SHOTPUT_COOKIE_SECURE", "").lower() in {
+            "1", "true", "yes"
+        }
+        response.set_cookie(
+            "shotput_session",
+            token,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=60 * 60 * 24 * 7,
+        )
+        return response
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request):
+        auth.delete_session(request.cookies.get("shotput_session"))
+        response = JSONResponse(content={"status": "ok"})
+        response.delete_cookie("shotput_session")
+        return response
+
+    @app.get("/api/auth/me")
+    def auth_me(request: Request) -> dict[str, Any]:
+        user = current_user(request)
+        return {
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "athlete_id": user.athlete_id,
+            "display_name": user.display_name,
+        }
+
+    @app.get("/api/runtime")
+    def get_runtime() -> dict[str, bool]:
+        return {"demo_mode": demo_mode}
+
+    @app.get("/api/athletes")
+    def get_athletes(request: Request) -> list[str]:
+        user = current_user(request)
+        if user.role == "athlete":
+            return [user.athlete_id] if user.athlete_id else []
+        athlete_ids = {
+            attempt["athlete_id"] for attempt in progress.attempts()
+        }
+        athlete_ids.update(
+            entry["athlete_id"] for entry in workflows.list_entries()
+        )
+        athlete_ids.update(
+            item["athlete_id"] for item in auth.list_users()
+            if item["role"] == "athlete" and item["enabled"] and item["athlete_id"]
+        )
+        athletes_root = root / "data" / "athletes"
+        if athletes_root.is_dir():
+            athlete_ids.update(
+                path.name for path in athletes_root.iterdir()
+                if path.is_dir() and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", path.name)
+            )
+        return sorted(athlete_ids)
+
+    @app.post("/api/uploads", status_code=201)
+    async def upload_attempt(
+        request: Request,
+        file: UploadFile = File(...),
+        entry_date: date = Form(...),
+        throw_style: str = Form(...),
+        throwing_hand: str = Form(...),
+        camera_view: str = Form(...),
+        notes: str = Form(""),
+        athlete_id: str | None = Form(None),
+    ) -> dict[str, Any]:
+        user = current_user(request)
+        if user.role == "athlete":
+            if not user.athlete_id:
+                raise HTTPException(status_code=403, detail="Athlete account is not linked")
+            if athlete_id and athlete_id != user.athlete_id:
+                raise HTTPException(status_code=403, detail="Athlete upload scope denied")
+            target_athlete = user.athlete_id
+        else:
+            require_coach(request)
+            if not athlete_id:
+                raise HTTPException(status_code=422, detail="athlete_id is required")
+            target_athlete = athlete_id
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target_athlete):
+            raise HTTPException(status_code=422, detail="Invalid athlete_id")
+        if throw_style not in THROW_STYLE_TECHNIQUES:
+            raise HTTPException(status_code=422, detail="Invalid throw_style")
+        if throwing_hand not in {"left", "right"}:
+            raise HTTPException(status_code=422, detail="throwing_hand must be left or right")
+        if camera_view not in CAMERA_VIEWS:
+            raise HTTPException(status_code=422, detail="Invalid camera_view")
+        if len(notes) > 2000:
+            raise HTTPException(status_code=422, detail="Notes must be 2000 characters or fewer")
+
+        original_name = file.filename or ""
+        suffix = Path(original_name.replace("\\", "/")).suffix.lower()
+        if suffix not in VIDEO_SUFFIXES:
+            raise HTTPException(
+                status_code=415,
+                detail=f"Unsupported video extension. Allowed: {', '.join(sorted(VIDEO_SUFFIXES))}",
+            )
+        try:
+            max_upload_bytes = int(os.environ.get("SHOTPUT_MAX_UPLOAD_BYTES", 500 * 1024 * 1024))
+        except ValueError as exc:
+            raise RuntimeError("SHOTPUT_MAX_UPLOAD_BYTES must be an integer") from exc
+        if max_upload_bytes <= 0:
+            raise RuntimeError("SHOTPUT_MAX_UPLOAD_BYTES must be greater than zero")
+
+        entry_id = uuid.uuid4().hex
+        attempt_id = f"attempt_{uuid.uuid4().hex[:12]}"
+        session_id = f"session_{entry_date:%Y%m%d}_{uuid.uuid4().hex[:8]}"
+        technique = THROW_STYLE_TECHNIQUES[throw_style]
+        athletes_root = (root / "data" / "athletes").resolve()
+        athlete_dir = athletes_root / target_athlete
+        athlete_dir.mkdir(parents=True, exist_ok=True)
+        resolved_athlete_dir = athlete_dir.resolve()
+        try:
+            resolved_athlete_dir.relative_to(athletes_root)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid athlete storage path") from exc
+        attempt_dir = resolved_athlete_dir / session_id / technique
+        attempt_dir.mkdir(parents=True, exist_ok=False)
+        resolved_attempt_dir = attempt_dir.resolve()
+        try:
+            resolved_attempt_dir.relative_to(athletes_root)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid athlete storage path") from exc
+
+        raw_dir = resolved_attempt_dir / "raw"
+        annotations_dir = resolved_attempt_dir / "annotations"
+        raw_dir.mkdir()
+        annotations_dir.mkdir()
+        video_path = raw_dir / f"{attempt_id}{suffix}"
+        temp_path = raw_dir / f".{attempt_id}.uploading{suffix}"
+        config_path = annotations_dir / f"{attempt_id}.json"
+        config_temp = annotations_dir / f".{attempt_id}.json.tmp"
+        size = 0
+        try:
+            with temp_path.open("xb") as output:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > max_upload_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Video exceeds the {max_upload_bytes}-byte upload limit",
+                        )
+                    output.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="Uploaded video is empty")
+
+            capture = cv2.VideoCapture(str(temp_path))
+            try:
+                if not capture.isOpened():
+                    raise HTTPException(status_code=400, detail="Could not decode uploaded video")
+                decoded, frame = capture.read()
+                if not decoded or frame is None:
+                    raise HTTPException(status_code=400, detail="Uploaded video has no decodable frames")
+                reported_frames = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                frame_count = max(1, int(reported_frames)) if reported_frames > 0 else 1
+            finally:
+                capture.release()
+
+            camera_source = "unknown" if camera_view == "unknown" else "visual_estimate"
+            os.replace(temp_path, video_path)
+            config = {
+                "schema_version": 1,
+                "athlete_id": target_athlete,
+                "session_id": session_id,
+                "attempt_id": attempt_id,
+                "throw_style": throw_style,
+                "camera_view": camera_view,
+                "camera_view_source": camera_source,
+                "protocol": (
+                    "standing_power_position" if throw_style == "standing" else None
+                ),
+                "video_path": video_path.relative_to(root).as_posix(),
+                "throwing_hand": throwing_hand,
+                "release_frame": None,
+                "window_before_seconds": 1.0,
+                "window_after_seconds": 0.4,
+                "exclude_landmarks": [],
+                "limb_notes": "",
+            }
+            config_temp.write_text(json.dumps(config, indent=2), encoding="utf-8")
+            os.replace(config_temp, config_path)
+            workflows.create_entry({
+                "entry_id": entry_id,
+                "athlete_id": target_athlete,
+                "session_id": session_id,
+                "technique": technique,
+                "attempt_id": attempt_id,
+                "entry_date": entry_date.isoformat(),
+                "throw_style": throw_style,
+                "throwing_hand": throwing_hand,
+                "camera_view": camera_view,
+                "camera_view_source": camera_source,
+                "notes": notes.strip(),
+                "video_relpath": video_path.relative_to(root).as_posix(),
+                "config_relpath": config_path.relative_to(root).as_posix(),
+                "frame_count": frame_count,
+                "status": "awaiting_review",
+                "created_by": user.id,
+            })
+        except (OSError, sqlite3.Error):
+            video_path.unlink(missing_ok=True)
+            config_path.unlink(missing_ok=True)
+            raise
+        finally:
+            temp_path.unlink(missing_ok=True)
+            config_temp.unlink(missing_ok=True)
+            await file.close()
+
+        return {
+            "entry_id": entry_id,
+            "athlete_id": target_athlete,
+            "session_id": session_id,
+            "technique": technique,
+            "attempt_id": attempt_id,
+            "entry_date": entry_date.isoformat(),
+            "throw_style": throw_style,
+            "status": "awaiting_review",
+            "frame_count": frame_count,
+        }
+
+    @app.get("/api/review-queue")
+    def get_review_queue(request: Request) -> list[dict[str, Any]]:
+        require_coach(request)
+        return workflows.list_review_queue()
+
+    @app.put("/api/uploads/{entry_id}/review")
+    def review_upload(
+        entry_id: str,
+        payload: UploadReviewRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        require_coach(request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        if entry["status"] not in {"awaiting_review", "failed", "ready_for_analysis"}:
+            raise HTTPException(status_code=409, detail="Upload is not awaiting review")
+        source = "unknown" if payload.camera_view == "unknown" else "human_confirmed"
+        try:
+            validate_camera_view_record(payload.camera_view, source)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if entry["throw_style"] == "standing":
+            if payload.release_frame is None:
+                raise HTTPException(status_code=422, detail="A confirmed release frame is required")
+            if payload.release_frame >= entry["frame_count"]:
+                raise HTTPException(status_code=422, detail="Release frame is outside the video")
+            status = "ready_for_analysis"
+        else:
+            status = "not_supported"
+        config_path = entry_file(entry, "config_relpath")
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["camera_view"] = payload.camera_view
+        config["camera_view_source"] = source
+        config["release_frame"] = (
+            payload.release_frame if entry["throw_style"] == "standing" else None
+        )
+        config["protocol"] = (
+            "standing_power_position" if entry["throw_style"] == "standing" else None
+        )
+        temp_config = config_path.with_suffix(".json.tmp")
+        temp_config.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        os.replace(temp_config, config_path)
+        workflows.update_review(
+            entry_id,
+            payload.camera_view,
+            source,
+            payload.release_frame if entry["throw_style"] == "standing" else None,
+            status,
+        )
+        return {"entry_id": entry_id, "status": status, "camera_view_source": source}
+
+    @app.post("/api/uploads/{entry_id}/run", status_code=202)
+    def run_upload_pipeline(
+        entry_id: str,
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ) -> dict[str, Any]:
+        require_coach(request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        if entry["throw_style"] != "standing":
+            raise HTTPException(
+                status_code=409,
+                detail="The current pipeline analyses standing throws only",
+            )
+        if entry["status"] != "ready_for_analysis" or entry["release_frame"] is None:
+            raise HTTPException(status_code=409, detail="Coach review is required before analysis")
+        if not (root / "models" / "pose_landmarker_lite.task").is_file():
+            raise HTTPException(
+                status_code=503,
+                detail="The pose model is not installed on this service; analysis cannot run",
+            )
+        workflows.update_status(entry_id, "processing")
+        background_tasks.add_task(run_pipeline, entry_id)
+        return {"entry_id": entry_id, "status": "processing"}
+
     @app.get("/api/progress")
-    def get_progress() -> list[dict[str, str]]:
+    def get_progress(request: Request) -> list[dict[str, str]]:
+        current_user(request)
         return progress.progress_log()
 
     @app.get("/api/backlog")
-    def get_backlog() -> list[dict[str, str]]:
+    def get_backlog(request: Request) -> list[dict[str, str]]:
+        current_user(request)
         return progress.backlog()
 
     @app.get("/api/attempts")
-    def get_attempts() -> list[dict[str, Any]]:
-        return progress.attempts()
+    def get_attempts(request: Request) -> list[dict[str, Any]]:
+        return scope_attempts(request)
+
+    @app.get("/api/log")
+    def get_video_log(
+        request: Request,
+        athlete_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        user = current_user(request)
+        if user.role == "athlete":
+            if athlete_id and athlete_id != user.athlete_id:
+                raise HTTPException(status_code=403, detail="Athlete log scope denied")
+            athlete_filter = user.athlete_id
+        else:
+            athlete_filter = athlete_id
+
+        uploads = workflows.list_entries(athlete_filter)
+        all_attempts = progress.attempts()
+        upload_keys = {
+            (row["athlete_id"], row["session_id"], row["technique"], row["attempt_id"])
+            for row in uploads
+        }
+        entries = [
+            {
+                "entry_id": row["entry_id"],
+                "athlete_id": row["athlete_id"],
+                "session_id": row["session_id"],
+                "technique": row["technique"],
+                "attempt_id": row["attempt_id"],
+                "entry_date": row["entry_date"],
+                "date_source": "upload",
+                "throw_style": row["throw_style"],
+                "throwing_hand": row["throwing_hand"],
+                "camera_view": row["camera_view"],
+                "notes": row["notes"],
+                "status": row["status"],
+                "error": row["error"],
+                "video_available": (root / row["video_relpath"]).is_file(),
+                "analysis_available": any(
+                    attempt["athlete_id"] == row["athlete_id"]
+                    and attempt["session_id"] == row["session_id"]
+                    and attempt["technique"] == row["technique"]
+                    and attempt["attempt_id"] == row["attempt_id"]
+                    for attempt in all_attempts
+                ),
+                "uploaded": True,
+            }
+            for row in uploads
+        ]
+        for attempt in all_attempts:
+            if athlete_filter and attempt["athlete_id"] != athlete_filter:
+                continue
+            key = (
+                attempt["athlete_id"],
+                attempt["session_id"],
+                attempt["technique"],
+                attempt["attempt_id"],
+            )
+            if key in upload_keys:
+                continue
+            entry_date, date_source = legacy_entry_date(attempt)
+            entries.append({
+                "entry_id": legacy_entry_id(attempt),
+                "athlete_id": attempt["athlete_id"],
+                "session_id": attempt["session_id"],
+                "technique": attempt["technique"],
+                "attempt_id": attempt["attempt_id"],
+                "entry_date": entry_date,
+                "date_source": date_source,
+                "throw_style": attempt.get("throw_style"),
+                "throwing_hand": None,
+                "camera_view": None,
+                "notes": "",
+                "status": attempt["status"],
+                "error": None,
+                "video_available": has_attempt_video(attempt),
+                "analysis_available": True,
+                "uploaded": False,
+            })
+        return sorted(
+            entries,
+            key=lambda item: (
+                item["entry_date"] != "unknown",
+                item["entry_date"],
+                item["entry_id"],
+            ),
+            reverse=True,
+        )
+
+    @app.get("/api/log/{entry_id}/video")
+    def get_log_video(entry_id: str, request: Request) -> FileResponse:
+        entry = workflows.get_entry(entry_id)
+        if entry is not None:
+            require_entry_scope(request, entry)
+            path = entry_file(entry, "video_relpath")
+        else:
+            attempt = next(
+                (item for item in scope_attempts(request)
+                 if legacy_entry_id(item) == entry_id),
+                None,
+            )
+            if attempt is None:
+                raise HTTPException(status_code=404, detail="Log entry not found")
+            path = attempt_video_path(attempt)
+        return FileResponse(
+            path,
+            media_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+        )
+
+    @app.get("/api/log/{entry_id}/analysis")
+    def get_log_analysis(entry_id: str, request: Request) -> dict[str, Any]:
+        entry = workflows.get_entry(entry_id)
+        if entry is not None:
+            require_entry_scope(request, entry)
+            attempt = next(
+                (
+                    item for item in progress.attempts()
+                    if item["athlete_id"] == entry["athlete_id"]
+                    and item["session_id"] == entry["session_id"]
+                    and item["technique"] == entry["technique"]
+                    and item["attempt_id"] == entry["attempt_id"]
+                ),
+                None,
+            )
+        else:
+            attempt = next(
+                (item for item in scope_attempts(request)
+                 if legacy_entry_id(item) == entry_id),
+                None,
+            )
+        if attempt is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Analysis is not available until the pipeline completes",
+            )
+        return progress.attempt_review(
+            attempt["athlete_id"],
+            attempt["session_id"],
+            attempt["technique"],
+            attempt["attempt_id"],
+        )
+
+    @app.get("/api/admin/users")
+    def get_admin_users(request: Request) -> list[dict[str, Any]]:
+        require_admin(request)
+        return auth.list_users()
+
+    @app.post("/api/admin/users", status_code=201)
+    def create_admin_user(
+        payload: UserCreateRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        require_admin(request)
+        if not payload.display_name.strip():
+            raise HTTPException(status_code=422, detail="display_name cannot be empty")
+        if payload.role == "athlete":
+            if not payload.athlete_id or not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,64}", payload.athlete_id
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Athlete users require a valid athlete_id",
+                )
+        try:
+            created = auth.create_user(
+                payload.username,
+                payload.password,
+                payload.role,
+                payload.athlete_id,
+                payload.display_name.strip(),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="Username already exists") from exc
+        return {
+            "id": created.id,
+            "username": created.username,
+            "role": created.role,
+            "athlete_id": created.athlete_id,
+            "display_name": created.display_name,
+            "enabled": True,
+        }
+
+    @app.post("/api/admin/users/{user_id}/disable")
+    def disable_admin_user(user_id: int, request: Request) -> dict[str, str]:
+        admin = require_admin(request)
+        user = auth.get_user(user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if user.id == admin.id:
+            raise HTTPException(status_code=409, detail="You cannot disable your own account")
+        users = auth.list_users()
+        enabled_admins = [
+            item for item in users if item["role"] == "admin" and item["enabled"]
+        ]
+        if user.role == "admin" and len(enabled_admins) <= 1:
+            raise HTTPException(status_code=409, detail="Cannot disable the last admin")
+        if not auth.disable_user(user_id):
+            raise HTTPException(status_code=404, detail="User not found")
+        return {"status": "disabled"}
+
+    @app.get("/api/admin/coach-assignments")
+    def get_coach_assignments(request: Request) -> list[dict[str, Any]]:
+        require_admin(request)
+        return workflows.coach_assignments()
+
+    @app.post("/api/admin/coach-assignments", status_code=201)
+    def assign_coach(
+        payload: CoachAssignmentRequest,
+        request: Request,
+    ) -> dict[str, str]:
+        admin = require_admin(request)
+        coach = auth.get_user(payload.coach_user_id)
+        if (
+            coach is None
+            or coach.role != "coach"
+            or not any(
+                item["id"] == coach.id and item["enabled"]
+                for item in auth.list_users()
+            )
+        ):
+            raise HTTPException(status_code=422, detail="coach_user_id must identify a coach")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", payload.athlete_id):
+            raise HTTPException(status_code=422, detail="Invalid athlete_id")
+        workflows.assign_coach(coach.id, payload.athlete_id, admin.id)
+        return {"status": "assigned"}
+
+    @app.delete("/api/admin/coach-assignments")
+    def remove_coach_assignment(
+        request: Request,
+        coach_user_id: int,
+        athlete_id: str,
+    ) -> dict[str, str]:
+        require_admin(request)
+        workflows.remove_coach_assignment(coach_user_id, athlete_id)
+        return {"status": "removed"}
 
     @app.get("/api/overview")
-    def get_overview() -> dict[str, Any]:
+    def get_overview(request: Request) -> dict[str, Any]:
+        current_user(request)
         backlog = progress.backlog()
-        attempts = progress.attempts()
+        attempts = scope_attempts(request)
         statuses: dict[str, int] = {}
         for row in backlog:
             status = row["Status"].strip() or "Unspecified"
@@ -800,9 +1600,10 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         "/assets/{asset_name}"
     )
     def get_attempt_asset(
-        athlete_id: str, session_id: str, technique: str,
+        request: Request, athlete_id: str, session_id: str, technique: str,
         attempt_id: str, asset_name: str,
     ) -> FileResponse:
+        require_attempt_scope(request, athlete_id)
         path = progress.attempt_asset(
             athlete_id, session_id, technique, attempt_id, asset_name
         )
@@ -812,8 +1613,10 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         "/api/attempts/{athlete_id}/{session_id}/{technique}/{attempt_id}/review"
     )
     def get_attempt_review(
-        athlete_id: str, session_id: str, technique: str, attempt_id: str,
+        request: Request, athlete_id: str, session_id: str, technique: str,
+        attempt_id: str,
     ) -> dict[str, Any]:
+        require_attempt_scope(request, athlete_id)
         return progress.attempt_review(
             athlete_id, session_id, technique, attempt_id
         )
@@ -822,11 +1625,40 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         "/api/attempts/{athlete_id}/{session_id}/{technique}/{attempt_id}/insights"
     )
     def get_attempt_insights(
-        athlete_id: str, session_id: str, technique: str, attempt_id: str,
+        request: Request, athlete_id: str, session_id: str, technique: str,
+        attempt_id: str,
     ) -> dict[str, Any]:
+        require_attempt_scope(request, athlete_id)
         return progress.attempt_insights(
             athlete_id, session_id, technique, attempt_id
         )
+
+    frontend_setting = os.environ.get("SHOTPUT_FRONTEND_DIST")
+    frontend_dir = Path(frontend_setting).resolve() if frontend_setting else None
+    if frontend_dir is not None and frontend_dir.is_dir():
+        assets_dir = frontend_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount(
+                "/assets",
+                StaticFiles(directory=assets_dir),
+                name="frontend-assets",
+            )
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_frontend(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            requested = (frontend_dir / full_path).resolve()
+            try:
+                requested.relative_to(frontend_dir)
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail="Not found") from exc
+            if full_path and requested.is_file():
+                return FileResponse(requested)
+            index_path = frontend_dir / "index.html"
+            if not index_path.is_file():
+                raise HTTPException(status_code=404, detail="Frontend not built")
+            return FileResponse(index_path)
 
     @app.exception_handler(FileNotFoundError)
     async def missing_progress_file(_, exc: FileNotFoundError) -> Any:

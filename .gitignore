@@ -24,6 +24,7 @@ build/
 
 data/athletes/
 data/local_review_catalog/
+data/auth/
 
 # Local IDE metadata and athlete-specific analysis outputs
 .idea/

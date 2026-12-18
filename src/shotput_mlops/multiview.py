@@ -401,7 +401,7 @@ def reconstruct_landmark_3d(
     max_time_skew_seconds: float,
     max_reprojection_error_px: float,
     min_observation_confidence: float,
-    min_triangulation_angle_degrees: float,
+    min_triangulation_angle_degrees: float = 5.0,
 ) -> ReconstructionResult:
     """Triangulate one landmark, returning coordinates only when checks pass."""
     if synchronization_status not in SYNCHRONIZATION_STATES:

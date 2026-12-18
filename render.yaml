@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: shotput-mlops-demo
+    runtime: docker
+    dockerfilePath: ./dashboard/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: SHOTPUT_PROJECT_ROOT
+        value: /workspace
+      - key: SHOTPUT_DEMO_MODE
+        value: "true"
+      - key: SHOTPUT_COOKIE_SECURE
+        value: "true"
+      - key: SHOTPUT_SESSION_SECRET
+        generateValue: true
+      - key: SHOTPUT_DEMO_ADMIN_PASSWORD
+        sync: false
+      - key: SHOTPUT_DEMO_COACH_PASSWORD
+        sync: false
+      - key: SHOTPUT_DEMO_ATHLETE_PASSWORD
+        sync: false
+      - key: SHOTPUT_MAX_UPLOAD_BYTES
+        value: "524288000"

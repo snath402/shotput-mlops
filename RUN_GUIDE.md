@@ -25,20 +25,20 @@ Run the pipeline with the annotation file for the attempt. For example:
 
 For a new attempt, the first run inventories the matching clip and creates review samples. Inspect the samples and source video, confirm the throwing hand and release frame in the annotation, then run the same command again. Use the path to your own annotation JSON if it differs from the example.
 
-## 2. Start the progress dashboard and API
+## 2. Start the React dashboard and API
 
 From the project root, run:
 
 ```powershell
-docker compose -f .\dashboard\compose.yaml up --build -d
+docker compose -f .\dashboard\compose.yaml up --build -d --remove-orphans
 ```
 
 Open:
 
-- Dashboard: <http://localhost:8501>
+- Dashboard: <http://localhost:8000>
 - API documentation: <http://localhost:8000/docs>
 
-The dashboard and API use the project's local progress and analysis data. The Compose configuration binds the services to localhost.
+Sign in with the admin account configured for this local checkout. Create additional users in the Admin page. Compose binds the dashboard to localhost and mounts local athlete data, auth storage, and model files. The session-secret fallback is only for localhost development; set `SHOTPUT_SESSION_SECRET` before exposing the service outside your machine.
 
 ## 3. Start the comparison website (optional)
 
@@ -56,7 +56,13 @@ docker compose -f .\site\compose.yaml up --build -d
 
 Open <http://localhost:8080>. The site can also be started without building the local catalog; the catalog is needed for the local athlete review gallery.
 
-## 4. Stop the services
+## 4. Deploy the public synthetic demo
+
+Use the Render Blueprint in `render.yaml` to create the public demo service. When Render prompts for environment values, set unique passwords of at least 12 characters for `SHOTPUT_DEMO_ADMIN_PASSWORD`, `SHOTPUT_DEMO_COACH_PASSWORD`, and `SHOTPUT_DEMO_ATHLETE_PASSWORD`. Render generates the session-signing secret. Usernames are `demo-admin`, `demo-coach`, and `demo-athlete`.
+
+The public demo generates synthetic, fictional videos and measurements at startup. It does not contain local athlete data or the pose model; analysis runs therefore return an explicit unavailable response. Do not upload real athlete footage. Uploaded demo videos and account changes may be lost when the service restarts.
+
+## 5. Stop the services
 
 Run these commands from the project root when finished:
 

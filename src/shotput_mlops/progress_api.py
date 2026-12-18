@@ -18,7 +18,7 @@ from typing import Any
 
 import cv2
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -1254,6 +1254,35 @@ def create_app(project_root: Path | None = None) -> FastAPI:
     def get_review_queue(request: Request) -> list[dict[str, Any]]:
         require_coach(request)
         return workflows.list_review_queue()
+
+    @app.get("/api/uploads/{entry_id}/frame")
+    def get_upload_frame(
+        entry_id: str,
+        frame_index: int,
+        request: Request,
+    ) -> Response:
+        require_coach(request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        if not 0 <= frame_index < entry["frame_count"]:
+            raise HTTPException(status_code=422, detail="Frame index is outside the video")
+
+        video_path = entry_file(entry, "video_relpath")
+        capture = cv2.VideoCapture(str(video_path))
+        try:
+            if not capture.isOpened():
+                raise HTTPException(status_code=422, detail="Could not decode uploaded video")
+            capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+            decoded, frame = capture.read()
+            if not decoded or frame is None:
+                raise HTTPException(status_code=422, detail="Could not decode requested video frame")
+            encoded, image = cv2.imencode(".jpg", frame)
+            if not encoded:
+                raise HTTPException(status_code=500, detail="Could not encode requested video frame")
+            return Response(content=image.tobytes(), media_type="image/jpeg")
+        finally:
+            capture.release()
 
     @app.put("/api/uploads/{entry_id}/review")
     def review_upload(

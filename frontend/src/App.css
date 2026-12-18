@@ -142,6 +142,13 @@
 .page-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .review-card { display: flex; flex-direction: column; gap: 0.65rem; }
 .review-video, .log-video, .compare-video { width: 100%; max-height: 420px; border-radius: 10px; background: #0f172a; }
+.frame-inspector { display: grid; gap: 0.75rem; padding: 0.9rem; border: 1px solid #cbd5e1; border-radius: 12px; }
+.frame-inspector-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.frame-inspector-heading h3 { margin: 0; font-size: 1rem; }
+.review-frame { display: block; width: 100%; max-height: min(60vh, 560px); object-fit: contain; border-radius: 8px; background: #0f172a; }
+.frame-controls { display: grid; grid-template-columns: auto minmax(100px, 1fr) auto; align-items: center; gap: 0.6rem; }
+.frame-controls input[type="range"] { width: 100%; accent-color: #f7931e; }
+.use-frame { justify-self: start; }
 .review-form { display: grid; gap: 0.8rem; }
 .timeline { list-style: none; margin: 1.5rem 0 0; padding: 0 0 0 1.25rem; border-left: 3px solid #cbd5e1; }
 .timeline-entry { position: relative; margin: 0 0 1.5rem; padding-left: 1.1rem; }
@@ -187,8 +194,69 @@
 .login-card label { display: flex; flex-direction: column; gap: 0.35rem; font-weight: 600; }
 .login-card input { padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 10px; }
 .brand-dark { color: #312e81; }
-.primary, .logout { border: 0; cursor: pointer; }
+.primary, .logout, .theme-toggle { border: 0; cursor: pointer; }
 .primary { padding: 0.75rem; border-radius: 10px; background: #f7931e; color: white; font-weight: 700; }
 .current-user { display: flex; flex-direction: column; margin: 0.25rem 0 0.75rem; color: white; }
 .current-user span { font-size: 0.78rem; opacity: 0.7; }
 .logout { margin-top: auto; padding: 0.6rem 0.8rem; border-radius: 10px; background: rgba(255,255,255,0.1); color: white; }
+.theme-toggle { padding: 0.6rem 0.8rem; border-radius: 10px; background: rgba(255,255,255,0.1); color: white; }
+.theme-toggle:hover, .logout:hover { background: rgba(255,255,255,0.18); }
+
+.dark-theme {
+  color-scheme: dark;
+  color: #e2e8f0;
+  background: #0f172a;
+}
+.dark-theme .page { background: #0f172a; }
+.dark-theme .panel,
+.dark-theme .card {
+  color: #e2e8f0;
+  background: #1e293b;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+.dark-theme .card-unsupported { background: #3b242b; }
+.dark-theme .athlete,
+.dark-theme .back,
+.dark-theme .card-title a:hover { color: #c4b5fd; }
+.dark-theme .table th,
+.dark-theme .table td { border-bottom-color: #475569; }
+.dark-theme .facts dt,
+.dark-theme .muted,
+.dark-theme .plots figcaption { color: #cbd5e1; }
+.dark-theme .workflow-form input,
+.dark-theme .workflow-form select,
+.dark-theme .workflow-form textarea,
+.dark-theme .review-form input,
+.dark-theme .review-form select,
+.dark-theme .compare-selectors select,
+.dark-theme .filters select {
+  border-color: #475569;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+.dark-theme .chip {
+  border-color: #64748b;
+  color: #e2e8f0;
+}
+.dark-theme .chip-active { background: #2563eb; border-color: #2563eb; }
+.dark-theme .notice { background: #172554; color: #dbeafe; }
+.dark-theme .warning { background: #451a1a; color: #fecaca; }
+.dark-theme .demo-banner { background: #431407; color: #fed7aa; border-color: #9a3412; }
+.dark-theme .success { background: #14532d; color: #bbf7d0; }
+.dark-theme .insight-stats div { background: #334155; }
+.dark-theme .timeline { border-left-color: #475569; }
+.dark-theme .timeline-entry::before { border-color: #0f172a; }
+.dark-theme .plots img { border-color: #475569; }
+.dark-theme .frame-inspector { border-color: #475569; }
+.dark-theme .phase-timeline text { fill: #cbd5e1 !important; }
+.dark-theme .js-plotly-plot .bg { fill: #1e293b !important; }
+.dark-theme .js-plotly-plot .gridlayer path { stroke: #475569 !important; }
+.dark-theme .js-plotly-plot .zerolinelayer path { stroke: #64748b !important; }
+.dark-theme .js-plotly-plot .xtick text,
+.dark-theme .js-plotly-plot .ytick text,
+.dark-theme .js-plotly-plot .g-xtitle text,
+.dark-theme .js-plotly-plot .g-ytitle text,
+.dark-theme .js-plotly-plot .legend text { fill: #e2e8f0 !important; }
+.dark-theme .js-plotly-plot .rangeslider-bg { fill: #334155 !important; }
+.dark-theme .danger-button { background: #451a1a; border-color: #7f1d1d; color: #fecaca; }
+.dark-theme .assignment-list li { border-bottom-color: #475569; }

@@ -40,6 +40,8 @@ Open:
 
 Sign in with the admin account configured for this local checkout. Create additional users in the Admin page. Compose binds the dashboard to localhost and mounts local athlete data, auth storage, and model files. The session-secret fallback is only for localhost development; set `SHOTPUT_SESSION_SECRET` before exposing the service outside your machine.
 
+Coaches and admins can inspect exact video frames in the Review Queue, scrub or step through the video, and choose the displayed frame as the confirmed release frame before saving the review.
+
 ## 3. Start the comparison website (optional)
 
 To include the local athlete review gallery, build its curated catalog first:

@@ -15,10 +15,80 @@ type QueueEntry = {
   error: string | null
 }
 
+function FramePreview({
+  entry,
+  onUseFrame,
+}: {
+  entry: QueueEntry
+  onUseFrame: (frameIndex: number) => void
+}) {
+  const [frameIndex, setFrameIndex] = useState(
+    entry.release_frame ?? Math.floor((entry.frame_count - 1) / 2),
+  )
+  const [failedFrame, setFailedFrame] = useState<number | null>(null)
+  const lastFrame = Math.max(0, entry.frame_count - 1)
+
+  return (
+    <section className="frame-inspector" aria-label="Release frame preview">
+      <header className="frame-inspector-heading">
+        <h3>Check the release frame</h3>
+        <span className="muted">Previewing frame {frameIndex} of {lastFrame}</span>
+      </header>
+      <img
+        key={frameIndex}
+        className="review-frame"
+        src={`/api/uploads/${entry.entry_id}/frame?frame_index=${frameIndex}`}
+        alt={`Video frame ${frameIndex}`}
+        onLoad={() => {
+          if (failedFrame === frameIndex) setFailedFrame(null)
+        }}
+        onError={() => setFailedFrame(frameIndex)}
+      />
+      {failedFrame === frameIndex && (
+        <p className="error" role="alert">Could not load video frame {frameIndex}.</p>
+      )}
+      <div className="frame-controls">
+        <button
+          className="chip"
+          type="button"
+          disabled={frameIndex <= 0}
+          onClick={() => setFrameIndex((current) => Math.max(0, current - 1))}
+        >
+          Previous frame
+        </button>
+        <input
+          aria-label="Scrub video frames"
+          type="range"
+          min="0"
+          max={lastFrame}
+          value={frameIndex}
+          onChange={(event) => setFrameIndex(Number(event.target.value))}
+        />
+        <button
+          className="chip"
+          type="button"
+          disabled={frameIndex >= lastFrame}
+          onClick={() => setFrameIndex((current) => Math.min(lastFrame, current + 1))}
+        >
+          Next frame
+        </button>
+      </div>
+      <button
+        className="chip use-frame"
+        type="button"
+        onClick={() => onUseFrame(frameIndex)}
+      >
+        Use frame {frameIndex} as release
+      </button>
+    </section>
+  )
+}
+
 export default function ReviewQueuePage() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [busyEntry, setBusyEntry] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [releaseFrames, setReleaseFrames] = useState<Record<string, string>>({})
   const { data: entries, error: loadError } = useApi<QueueEntry[]>(
     `/api/review-queue?refresh=${refreshKey}`,
   )
@@ -112,6 +182,16 @@ export default function ReviewQueuePage() {
                 standing throws only.
               </p>
             ) : (
+            <>
+              <FramePreview
+                entry={entry}
+                onUseFrame={(frameIndex) => {
+                  setReleaseFrames((current) => ({
+                    ...current,
+                    [entry.entry_id]: String(frameIndex),
+                  }))
+                }}
+              />
               <form className="review-form" onSubmit={(event) => void submitReview(entry, event)}>
                 <label>
                   Coach-confirmed camera view
@@ -130,7 +210,13 @@ export default function ReviewQueuePage() {
                     type="number"
                     min="0"
                     max={entry.frame_count - 1}
-                    defaultValue={entry.release_frame ?? ''}
+                    value={releaseFrames[entry.entry_id] ?? entry.release_frame ?? ''}
+                    onChange={(event) => {
+                      setReleaseFrames((current) => ({
+                        ...current,
+                        [entry.entry_id]: event.target.value,
+                      }))
+                    }}
                     required
                   />
                 </label>
@@ -141,7 +227,8 @@ export default function ReviewQueuePage() {
                 >
                   Save coach review
                 </button>
-              </form>
+                </form>
+              </>
             )}
             {entry.status === 'ready_for_analysis' && entry.throw_style === 'standing' && (
               <button

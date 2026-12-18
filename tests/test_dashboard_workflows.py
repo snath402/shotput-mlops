@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import cv2
 from fastapi.testclient import TestClient
 
 from shotput_mlops.progress_api import create_app
@@ -130,6 +131,46 @@ class DashboardWorkflowTests(unittest.TestCase):
         run.assert_called_once()
         entry = self.app.state.workflows.get_entry(str(uploaded["entry_id"]))
         self.assertEqual(entry["status"], "complete")
+
+    def test_coach_can_preview_an_exact_video_frame(self) -> None:
+        uploaded = self.upload()
+        self.login("coach")
+        capture = self.video_capture_mock()
+        encoded_image = Mock()
+        encoded_image.tobytes.return_value = b"jpeg-frame"
+        with (
+            patch(
+                "shotput_mlops.progress_api.cv2.VideoCapture",
+                return_value=capture,
+            ),
+            patch(
+                "shotput_mlops.progress_api.cv2.imencode",
+                return_value=(True, encoded_image),
+            ) as encode,
+        ):
+            response = self.client.get(
+                f'/api/uploads/{uploaded["entry_id"]}/frame?frame_index=4'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/jpeg")
+        self.assertEqual(response.content, b"jpeg-frame")
+        capture.set.assert_called_once_with(cv2.CAP_PROP_POS_FRAMES, 4)
+        encode.assert_called_once()
+
+    def test_frame_preview_rejects_out_of_range_and_athlete_requests(self) -> None:
+        uploaded = self.upload()
+        entry_id = str(uploaded["entry_id"])
+        self.assertEqual(
+            self.client.get(f"/api/uploads/{entry_id}/frame?frame_index=0").status_code,
+            403,
+        )
+
+        self.login("coach")
+        invalid = self.client.get(
+            f"/api/uploads/{entry_id}/frame?frame_index={uploaded['frame_count']}"
+        )
+        self.assertEqual(invalid.status_code, 422)
 
     def test_analysis_requires_the_pose_model(self) -> None:
         uploaded = self.upload()

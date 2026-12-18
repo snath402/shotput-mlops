@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import PlotlyBasic from 'plotly.js-basic-dist-min'
+import PlotlyCore from 'plotly.js/lib/core'
 import createPlotlyComponent from 'react-plotly.js/factory'
 import type { Data, Layout } from 'plotly.js'
 import { Link, useParams } from 'react-router'
 import { useApi } from '../api'
 import StatusBadge from '../components/StatusBadge'
 
-const Plot = createPlotlyComponent(PlotlyBasic)
+const Plot = createPlotlyComponent(PlotlyCore)
 
 type Metric = {
   field: string

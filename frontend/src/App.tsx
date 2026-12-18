@@ -28,6 +28,9 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [checking, setChecking] = useState(true)
   const [demoMode, setDemoMode] = useState(false)
+  const [darkMode, setDarkMode] = useState(
+    localStorage.getItem('theme') === 'dark'
+  )
 
   useEffect(() => {
     let active = true
@@ -94,7 +97,7 @@ export default function App() {
   }
 
   return (
-    <div className="layout">
+    <div className={darkMode ? 'layout dark-theme' : 'layout'}>
       <nav className="sidebar">
         <div className="brand">🏋️ Shotput MLOps</div>
         <div className="current-user">
@@ -111,6 +114,18 @@ export default function App() {
         <NavLink to="/backlog">Backlog</NavLink>
         <NavLink to="/progress">Progress log</NavLink>
         <button className="logout" type="button" onClick={logout}>Sign out</button>
+        <button
+          className="theme-toggle"
+          type="button"
+          aria-pressed={darkMode}
+          onClick={() => {
+            const nextTheme = !darkMode
+            setDarkMode(nextTheme)
+            localStorage.setItem('theme', nextTheme ? 'dark' : 'light')
+          }}
+        >
+          {darkMode ? 'Light mode' : 'Dark mode'}
+        </button>
       </nav>
       <main className="page">
         {demoMode && (

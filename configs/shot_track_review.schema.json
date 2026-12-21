@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shot-position review input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "attempt_id",
+    "frame_count",
+    "frame_rate_hz",
+    "time_base",
+    "image_size_px",
+    "camera_motion_status",
+    "camera_motion_source",
+    "observations",
+    "release"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "attempt_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pseudonymous attempt identifier; do not include athlete names or paths."
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "frame_rate_hz": {
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0
+    },
+    "time_base": {
+      "enum": ["constant_frame_rate", "variable_or_unknown"]
+    },
+    "image_size_px": {
+      "oneOf": [
+        {
+          "type": "array",
+          "prefixItems": [
+            {"type": "integer", "minimum": 1},
+            {"type": "integer", "minimum": 1}
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {"type": "null"}
+      ]
+    },
+    "camera_motion_status": {
+      "enum": ["stable", "compensated", "unknown"]
+    },
+    "camera_motion_source": {
+      "enum": ["human_confirmed", "unknown"]
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "frame_index",
+          "x_px",
+          "y_px",
+          "visibility",
+          "source",
+          "confidence"
+        ],
+        "properties": {
+          "frame_index": {"type": "integer", "minimum": 0},
+          "x_px": {"type": ["number", "null"]},
+          "y_px": {"type": ["number", "null"]},
+          "visibility": {"enum": ["visible", "not_visible"]},
+          "source": {"enum": ["human_confirmed", "model_candidate"]},
+          "confidence": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"visibility": {"const": "visible"}}},
+            "then": {
+              "properties": {
+                "x_px": {"type": "number"},
+                "y_px": {"type": "number"}
+              }
+            },
+            "else": {
+              "properties": {
+                "x_px": {"type": "null"},
+                "y_px": {"type": "null"}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "frame_index", "last_contact_frame", "source"],
+      "properties": {
+        "outcome": {
+          "enum": ["visible", "ambiguous", "not_visible", "not_observed"]
+        },
+        "frame_index": {"type": ["integer", "null"], "minimum": 0},
+        "last_contact_frame": {"type": ["integer", "null"], "minimum": 0},
+        "source": {
+          "enum": ["human_confirmed", "model_candidate", null]
+        }
+      }
+    }
+  }
+}

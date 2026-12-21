@@ -277,6 +277,93 @@ class ProgressApiTests(unittest.TestCase):
         self.assertEqual(response.json()["attempts_total"], 1)
         self.assertEqual(response.json()["attempts_complete"], 0)
 
+    def test_measurement_capability_matrix_separates_availability_and_quality(self) -> None:
+        unknown = self.client.get("/api/measurement-capabilities").json()
+        knee = next(
+            item for item in unknown["measurements"]
+            if item["field"] == "throw_knee_angle_deg"
+        )
+        self.assertEqual(unknown["camera_view_category"], "unknown")
+        self.assertEqual(knee["availability_status"], "available")
+        self.assertEqual(knee["quality_status"], "insufficient_evidence")
+        self.assertIn("not an anatomical", knee["quality_reason"])
+        self.assertIn("2D projection", knee["label"])
+
+        side = self.client.get(
+            "/api/measurement-capabilities",
+            params={
+                "camera_view": "side",
+                "camera_view_source": "human_confirmed",
+            },
+        ).json()
+        knee = next(
+            item for item in side["measurements"]
+            if item["field"] == "throw_knee_angle_deg"
+        )
+        self.assertEqual(knee["quality_status"], "qualified")
+        self.assertIn("2D image-plane projection", knee["quality_reason"])
+
+        oblique = self.client.get(
+            "/api/measurement-capabilities",
+            params={
+                "camera_view": "oblique",
+                "camera_view_source": "human_confirmed",
+            },
+        ).json()
+        self.assertTrue(all(
+            item["quality_status"] == "insufficient_evidence"
+            for item in oblique["measurements"]
+        ))
+        self.assertEqual(
+            self.client.get(
+                "/api/measurement-capabilities",
+                params={"camera_view": "rear-left"},
+            ).status_code,
+            422,
+        )
+
+    def test_attempt_review_exposes_data_availability_separately(self) -> None:
+        review = self.client.get(
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/review"
+        ).json()
+        knee = review["knee_angles"][0]
+        self.assertEqual(knee["availability_status"], "available")
+        self.assertEqual(knee["quality_status"], "insufficient_evidence")
+        self.assertEqual(
+            review["measurement_capabilities"]["camera_view_category"], "unknown"
+        )
+        release = next(
+            item for item in review["measurement_capabilities"]["measurements"]
+            if item["field"] == "release_frame"
+        )
+        self.assertEqual(release["availability_status"], "available")
+        self.assertEqual(release["quality_status"], "available")
+        wrist = next(
+            item for item in review["kinetic_chain"]
+            if item["field"] == "throw_wrist_speed_torso_lengths_s"
+        )
+        self.assertEqual(wrist["availability_status"], "unavailable")
+
+    def test_rule_review_contract_endpoint_is_provenance_and_claim_limited(self) -> None:
+        response = self.client.get("/api/rule-review/contract")
+        self.assertEqual(response.status_code, 200)
+        contract = response.json()
+        self.assertEqual(contract["contract_version"], "1.0.0")
+        self.assertEqual(
+            [item["value"] for item in contract["statuses"]],
+            [
+                "no_issue_observed",
+                "potential_failure",
+                "insufficient_evidence",
+                "human_adjudication",
+            ],
+        )
+        self.assertIn("specification_version", contract["rule_source_fields"])
+        self.assertIn("start_frame", contract["frame_evidence_fields"])
+        self.assertIn("reviewer_id", contract["adjudication_fields"])
+        self.assertIn("not an official judge decision", contract["official_judging_prohibition"])
+
     def test_attempt_asset_endpoint_only_serves_available_allowlisted_images(self) -> None:
         base = (
             "/api/attempts/athlete_001/session_001/standing_power_position"
@@ -361,6 +448,12 @@ class ProgressApiTests(unittest.TestCase):
         self.assertEqual(elbow["quality_reason"], reason)
         self.assertEqual(review["camera_view"], "User-confirmed rear-oblique view.")
         self.assertEqual(review["camera_view_category"], "oblique")
+        capability = next(
+            item for item in review["measurement_capabilities"]["measurements"]
+            if item["field"] == "support_elbow_angle_deg"
+        )
+        self.assertEqual(capability["availability_status"], "unavailable")
+        self.assertEqual(capability["quality_reason"], reason)
         self.assertTrue(all(
             point["support_elbow_angle_deg"] is None
             for point in review["series"]
@@ -382,6 +475,13 @@ class ProgressApiTests(unittest.TestCase):
         self.assertEqual(review["camera_view_source"], "human_confirmed")
         self.assertEqual(review["camera_view_category"], "side")
         self.assertEqual(review["knee_angles"][0]["quality_status"], "qualified")
+        separation = review["hip_shoulder_separation"]
+        self.assertIn("2D projection", separation["label"])
+        self.assertEqual(separation["quality_status"], "insufficient_evidence")
+        self.assertIn(
+            "release-frame visibility/span quality check",
+            separation["quality_reason"],
+        )
 
 
     def test_flags_attempts_with_unsupported_technique(self) -> None:

@@ -27,6 +27,7 @@ side, front, or rear view based on pose outputs.
 | Shoulder–pelvis separation | Qualified 2D projected axis difference | Qualified 2D projected axis difference | Qualified 2D projected axis difference | Insufficient for anatomical twist; retain only as an explicitly labeled projection | Insufficient for anatomical twist; retain only as an explicitly labeled projection | Requires quality-qualified shoulder and pelvis axes. Never label as 3D trunk twist. |
 | Segment kinematics | Unavailable as 3D anatomical kinematics | Unavailable as 3D anatomical kinematics | Unavailable as 3D anatomical kinematics | Unavailable as 3D anatomical kinematics | Unavailable as 3D anatomical kinematics | Existing landmark speeds are normalized image motion, not physical speed, velocity, acceleration, force, or torque. |
 | Release event | Available only when human-confirmed or explicitly reviewed | Same | Same | Same | Same | A release frame is not a release-speed or release-angle estimate. |
+| Shot-object image track (review prototype) | Insufficient until reviewed positions, stable/compensated camera, and timing are supplied | Same | Same | Same | Same | Prototype processes human-reviewed centers only; qualified outputs are image-space pixels/pixels per second and are not physical trajectory measurements. |
 | Release position, speed, and trajectory | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Requires reliable shot tracking, calibrated scale/geometry, frame timing, and uncertainty estimates. |
 | Rule evidence | Qualified visual evidence only | Qualified visual evidence only | Qualified visual evidence only | Qualified visual evidence only | Insufficient where coverage is not demonstrated | Perspective overlap is not proof of contact; findings require frame evidence and human adjudication. |
 | 3D pose | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | A single view cannot provide validated 3D reconstruction, regardless of camera label. |
@@ -39,6 +40,25 @@ review. The standing-throw pipeline will not analyze an attempt until its camera
 and view source are recorded at ingestion; no automatic view classifier is used. A review profile's
 `excluded_signals` overrides that status and suppresses the signal. This preserves
 raw review evidence without presenting it as an anatomical measurement.
+
+The authenticated `GET /api/measurement-capabilities` endpoint returns the current
+single-camera dashboard signal catalog for a requested `camera_view` and optional
+`camera_view_source`. Each catalog item has separate `availability_status` /
+`availability_reason` (whether the pipeline can produce that image-space signal)
+and `quality_status` / `quality_reason` (whether the recorded view and provenance
+qualify its interpretation). For example, an unknown view can have an available raw
+2D knee projection with insufficient quality evidence. `camera_view` accepts
+`side`, `front`, `rear`, `oblique`, or `unknown`; `camera_view_source` accepts
+`human_confirmed`, `visual_estimate`, or `unknown`.
+
+The attempt review response uses the same capability catalog, adds the release-event
+availability from the manifest/CSV provenance check, and adds `availability_status`
+and `availability_reason` to each measurement summary for the attempt's actual
+samples. Thus an empty sample window can be unavailable even when the camera-view
+gate itself qualifies the projection. A hip–pelvis-derived proxy also retains its
+existing per-frame visibility/span gate; failure at the release frame is reported
+as insufficient evidence. These statuses do not promote raw values to anatomical
+or 3D measurements.
 
 ## Synchronized multi-camera recordings
 

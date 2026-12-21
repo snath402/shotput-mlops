@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from shotput_mlops.auth import AuthStore, User
 from shotput_mlops.workflow_store import WorkflowStore
+from shotput_mlops.rule_review import contract_payload
 
 from shotput_mlops.multiview import (
     CAMERA_VIEWS,
@@ -76,6 +77,64 @@ THROW_STYLE_TECHNIQUES = {
     "rotational": "rotational",
     "other": "other",
 }
+
+
+def measurement_capabilities(
+    camera_view: str | None,
+    camera_view_source: str | None = None,
+    excluded_signals: dict[str, str] | None = None,
+    release_quality: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Describe dashboard signal availability separately from view quality."""
+    excluded_signals = excluded_signals or {}
+    measurements = []
+    for field, label in SIGNAL_LABELS.items():
+        quality = single_view_quality(
+            field,
+            camera_view,
+            excluded_signals.get(field),
+            camera_view_source=camera_view_source,
+        )
+        excluded = field in excluded_signals
+        measurements.append({
+            "field": field,
+            "label": label,
+            "unit": SIGNAL_UNITS[field],
+            "measurement_type": (
+                "2d_projection" if field.endswith("_deg")
+                else "normalized_image_motion"
+            ),
+            "availability_status": "unavailable" if excluded else "available",
+            "availability_reason": (
+                "This signal is suppressed by the review-profile exclusion."
+                if excluded else
+                "The single-view pipeline can produce this raw image-space signal "
+                "when its pose samples are present; this does not establish "
+                "anatomical or 3D validity."
+            ),
+            "quality_status": quality["status"],
+            "quality_reason": quality["reason"],
+        })
+    if release_quality is not None:
+        release_available = release_quality["status"] == "available"
+        measurements.append({
+            "field": "release_frame",
+            "label": "Human-confirmed release event",
+            "unit": "frame",
+            "measurement_type": "event",
+            "availability_status": (
+                "available" if release_available else "unavailable"
+            ),
+            "availability_reason": release_quality["reason"],
+            "quality_status": release_quality["status"],
+            "quality_reason": release_quality["reason"],
+        })
+    return {
+        "camera_view": camera_view,
+        "camera_view_source": camera_view_source,
+        "camera_view_category": normalize_camera_view(camera_view),
+        "measurements": measurements,
+    }
 
 
 class ProjectProgress:
@@ -449,6 +508,12 @@ class ProjectProgress:
             release_frame = int(attempt["release_frame"])
         except (TypeError, ValueError):
             release_frame = None
+        capabilities = measurement_capabilities(
+            review_profile["camera_view"],
+            review_profile["camera_view_source"],
+            excluded_signals,
+            attempt["release_frame_quality"],
+        )
         if not rows:
             return {
                 "release_frame": release_frame,
@@ -461,6 +526,7 @@ class ProjectProgress:
                     KNEE_FIELDS[0], review_profile["camera_view"],
                     camera_view_source=review_profile["camera_view_source"],
                 )["reason"],
+                "measurement_capabilities": capabilities,
                 "unavailable_reason": "Kinetic-chain signal CSV is not available.",
                 "knee_angles": [],
                 "kinetic_chain": [],
@@ -496,6 +562,7 @@ class ProjectProgress:
                     KNEE_FIELDS[0], review_profile["camera_view"],
                     camera_view_source=review_profile["camera_view_source"],
                 )["reason"],
+                "measurement_capabilities": capabilities,
                 "unavailable_reason": (
                     "No usable release-aligned samples were found in the "
                     "kinetic-chain signal CSV."
@@ -546,6 +613,10 @@ class ProjectProgress:
                     "range_min": None,
                     "range_max": None,
                     "not_assessed_reason": excluded_signals[field],
+                    "availability_status": "unavailable",
+                    "availability_reason": (
+                        "This signal is suppressed by the review-profile exclusion."
+                    ),
                     "quality_status": measurement_quality["status"],
                     "quality_reason": measurement_quality["reason"],
                 }
@@ -594,11 +665,25 @@ class ProjectProgress:
             series_key = f"abs_{field}" if absolute else field
             quality_status = measurement_quality["status"]
             quality_reason = measurement_quality["reason"]
-            if not values:
-                quality_status = "unavailable"
-                quality_reason = (
-                    "No quality-qualified samples are available in the review window."
+            if field == SEPARATION_FIELD and field not in excluded_signals:
+                release_hip_quality = (
+                    hip_quality_by_frame.get(release_row.get("frame_index", ""))
+                    if release_row is not None else None
                 )
+                if (
+                    release_hip_quality is None
+                    or not release_hip_quality["usable_at_release"]
+                ):
+                    detail = (
+                        release_hip_quality["quality_at_release"]
+                        if release_hip_quality else "no release-frame quality record"
+                    )
+                    quality_status = "insufficient_evidence"
+                    quality_reason = (
+                        "The pelvis-axis proxy did not pass its release-frame "
+                        f"visibility/span quality check ({detail}); do not infer "
+                        "anatomical rotation."
+                    )
             return {
                 "field": series_key,
                 "label": label,
@@ -609,6 +694,15 @@ class ProjectProgress:
                 "range_min": min((value for _, value in values), default=None),
                 "range_max": max((value for _, value in values), default=None),
                 "not_assessed_reason": None,
+                "availability_status": (
+                    "available" if values else "unavailable"
+                ),
+                "availability_reason": (
+                    f"{len(values)} quality-checked sample(s) are available in "
+                    "the review window."
+                    if values else
+                    "No quality-qualified samples are available in the review window."
+                ),
                 "quality_status": quality_status,
                 "quality_reason": quality_reason,
             }
@@ -622,7 +716,8 @@ class ProjectProgress:
             if field not in KNEE_FIELDS and field != SEPARATION_FIELD
         ]
         separation = summarize(
-            SEPARATION_FIELD, "Signed shoulder–pelvis axis separation"
+            SEPARATION_FIELD,
+            "Signed shoulder–pelvis axis separation (2D projection)",
         )
         separation["absolute_release_value"] = None
         separation["maximum_absolute_in_window"] = None
@@ -728,6 +823,7 @@ class ProjectProgress:
                 KNEE_FIELDS[0], review_profile["camera_view"],
                 camera_view_source=review_profile["camera_view_source"],
             )["reason"],
+            "measurement_capabilities": capabilities,
             "knee_angles": knee_angles,
             "kinetic_chain": kinetic_chain,
             "hip_shoulder_separation": {
@@ -1370,6 +1466,28 @@ def create_app(project_root: Path | None = None) -> FastAPI:
     @app.get("/api/attempts")
     def get_attempts(request: Request) -> list[dict[str, Any]]:
         return scope_attempts(request)
+
+    @app.get("/api/measurement-capabilities")
+    def get_measurement_capabilities(
+        request: Request,
+        camera_view: str = "unknown",
+        camera_view_source: str | None = None,
+    ) -> dict[str, Any]:
+        current_user(request)
+        if camera_view not in CAMERA_VIEWS:
+            raise HTTPException(status_code=422, detail="Invalid camera_view")
+        if camera_view_source not in {
+            None, "human_confirmed", "visual_estimate", "unknown",
+        }:
+            raise HTTPException(
+                status_code=422, detail="Invalid camera_view_source"
+            )
+        return measurement_capabilities(camera_view, camera_view_source)
+
+    @app.get("/api/rule-review/contract")
+    def get_rule_review_contract(request: Request) -> dict[str, Any]:
+        current_user(request)
+        return contract_payload()
 
     @app.get("/api/log")
     def get_video_log(

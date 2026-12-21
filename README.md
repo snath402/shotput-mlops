@@ -89,6 +89,8 @@ The first all-attempt second-pass assessment is recorded in [`docs/phase_event_r
 
 The first custom-model target and evaluation protocol are defined in [`docs/first_custom_model_evaluation_plan.md`](docs/first_custom_model_evaluation_plan.md). Release-frame detection is a future, human-reviewed pilot; the current five attempts are too few to train or claim generalization. Technique-quality classification remains out of scope until sufficient coach-reviewed labels exist.
 
+Shot-object tracking and release/trajectory evidence are also not automated or validated. A bounded review prototype accepts manually reviewed shot centers and release outcomes, and returns explicit insufficient-evidence states; it reports only gated image-space pixel motion, never physical trajectory measurements. See [`docs/shot_tracking_review_contract.md`](docs/shot_tracking_review_contract.md) and [`configs/shot_track_review.schema.json`](configs/shot_track_review.schema.json). It is not part of the production attempt pipeline and makes no measurement-accuracy claim.
+
 ## Run the athlete/coach dashboard
 
 The React dashboard and authenticated FastAPI service run together at <http://localhost:8000>. It combines project progress, attempt review, dated video logs, comparisons, uploads, coach review, and admin user management. Uploads and admin operations write to local data stores; source videos are served only through authenticated routes. The optional static comparison site remains a separate service on port 8080.

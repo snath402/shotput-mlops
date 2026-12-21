@@ -9,6 +9,7 @@ import ReviewQueuePage from './pages/ReviewQueuePage'
 import VideoLogPage from './pages/VideoLogPage'
 import ComparePage from './pages/ComparePage'
 import AdminPage from './pages/AdminPage'
+import ProgressPage from './pages/ProgressPage'
 
 const AttemptDetailPage = lazy(() => import('./pages/AttemptDetailPage'))
 
@@ -18,10 +19,6 @@ type AuthUser = {
   role: 'admin' | 'coach' | 'athlete'
   athlete_id: string | null
   display_name: string
-}
-
-function ComingSoon({ title }: { title: string }) {
-  return <><h1>{title}</h1><p className="muted">Coming next.</p></>
 }
 
 export default function App() {
@@ -152,7 +149,7 @@ export default function App() {
               </Suspense>
             }
           />
-          <Route path="/progress" element={<ComingSoon title="Progress log" />} />
+          <Route path="/progress" element={<ProgressPage />} />
         </Routes>
       </main>
     </div>

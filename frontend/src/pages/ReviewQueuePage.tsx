@@ -34,16 +34,19 @@ function FramePreview({
         <h3>Check the release frame</h3>
         <span className="muted">Previewing frame {frameIndex} of {lastFrame}</span>
       </header>
-      <img
-        key={frameIndex}
-        className="review-frame"
-        src={`/api/uploads/${entry.entry_id}/frame?frame_index=${frameIndex}`}
-        alt={`Video frame ${frameIndex}`}
-        onLoad={() => {
-          if (failedFrame === frameIndex) setFailedFrame(null)
-        }}
-        onError={() => setFailedFrame(frameIndex)}
-      />
+      <div className="review-frame-stage">
+        <img
+          key={frameIndex}
+          className="review-frame"
+          src={`/api/uploads/${entry.entry_id}/frame?frame_index=${frameIndex}`}
+          alt={`Video frame ${frameIndex}`}
+          onLoad={() => {
+            if (failedFrame === frameIndex) setFailedFrame(null)
+          }}
+          onError={() => setFailedFrame(frameIndex)}
+        />
+        <span className="frame-counter">Frame {frameIndex} / {lastFrame}</span>
+      </div>
       {failedFrame === frameIndex && (
         <p className="error" role="alert">Could not load video frame {frameIndex}.</p>
       )}
@@ -74,7 +77,7 @@ function FramePreview({
         </button>
       </div>
       <button
-        className="chip use-frame"
+        className="use-frame"
         type="button"
         onClick={() => onUseFrame(frameIndex)}
       >
@@ -159,7 +162,7 @@ export default function ReviewQueuePage() {
       {actionError && <p className="error" role="alert">{actionError}</p>}
       {!entries && !loadError && <p className="muted">Loading review queue…</p>}
       {entries?.length === 0 && <p className="muted">No uploads are waiting for review.</p>}
-      <section className="cards">
+      <section className="cards review-cards">
         {(entries ?? []).map((entry) => (
           <article className="card review-card" key={entry.entry_id}>
             <header className="card-head">
@@ -170,75 +173,98 @@ export default function ReviewQueuePage() {
             <p className="muted">{entry.throwing_hand} hand · {entry.frame_count} frames</p>
             {entry.notes && <p>{entry.notes}</p>}
             {entry.error && <p className="error">Pipeline error: {entry.error}</p>}
-            <video
-              className="review-video"
-              controls
-              preload="metadata"
-              src={`/api/log/${entry.entry_id}/video`}
-            />
+            <details className="source-video">
+              <summary>Open source video</summary>
+              <video
+                className="review-video"
+                controls
+                preload="metadata"
+                src={`/api/log/${entry.entry_id}/video`}
+              />
+            </details>
             {entry.throw_style !== 'standing' ? (
               <p className="warning">
                 This throw style is stored for the log, but the current analysis pipeline supports
                 standing throws only.
               </p>
             ) : (
-            <>
-              <FramePreview
-                entry={entry}
-                onUseFrame={(frameIndex) => {
-                  setReleaseFrames((current) => ({
-                    ...current,
-                    [entry.entry_id]: String(frameIndex),
-                  }))
-                }}
-              />
-              <form className="review-form" onSubmit={(event) => void submitReview(entry, event)}>
-                <label>
-                  Coach-confirmed camera view
-                  <select name="camera_view" defaultValue={entry.camera_view || 'unknown'} required>
-                    <option value="unknown">Unknown / insufficient evidence</option>
-                    <option value="side">Side</option>
-                    <option value="front">Front</option>
-                    <option value="rear">Rear</option>
-                    <option value="oblique">Oblique</option>
-                  </select>
-                </label>
-                <label>
-                  Human-confirmed release frame (0–{entry.frame_count - 1})
-                  <input
-                    name="release_frame"
-                    type="number"
-                    min="0"
-                    max={entry.frame_count - 1}
-                    value={releaseFrames[entry.entry_id] ?? entry.release_frame ?? ''}
-                    onChange={(event) => {
-                      setReleaseFrames((current) => ({
-                        ...current,
-                        [entry.entry_id]: event.target.value,
-                      }))
-                    }}
-                    required
-                  />
-                </label>
-                <button
-                  className="primary"
-                  type="submit"
-                  disabled={busyEntry === entry.entry_id || entry.status === 'processing'}
-                >
-                  Save coach review
-                </button>
+            <div className="review-workspace">
+              <div className="review-preview-column">
+                <FramePreview
+                  entry={entry}
+                  onUseFrame={(frameIndex) => {
+                    setReleaseFrames((current) => ({
+                      ...current,
+                      [entry.entry_id]: String(frameIndex),
+                    }))
+                  }}
+                />
+              </div>
+              <aside className="review-controls-column">
+                <form className="review-form" onSubmit={(event) => void submitReview(entry, event)}>
+                  <div className="review-step">
+                    <span className="review-step-number">1</span>
+                    <div>
+                      <h3>Camera view</h3>
+                      <p className="muted">Choose the clearest view visible in the footage.</p>
+                    </div>
+                  </div>
+                  <label>
+                    Coach-confirmed camera view
+                    <select name="camera_view" defaultValue={entry.camera_view || 'unknown'} required>
+                      <option value="unknown">Unknown / insufficient evidence</option>
+                      <option value="side">Side</option>
+                      <option value="front">Front</option>
+                      <option value="rear">Rear</option>
+                      <option value="oblique">Oblique</option>
+                    </select>
+                  </label>
+                  <div className="review-step">
+                    <span className="review-step-number">2</span>
+                    <div>
+                      <h3>Release frame</h3>
+                      <p className="muted">Confirm the frame where the shot leaves the hand.</p>
+                    </div>
+                  </div>
+                  <label>
+                    Human-confirmed release frame (0–{entry.frame_count - 1})
+                    <input
+                      name="release_frame"
+                      type="number"
+                      min="0"
+                      max={entry.frame_count - 1}
+                      value={releaseFrames[entry.entry_id] ?? entry.release_frame ?? ''}
+                      onChange={(event) => {
+                        setReleaseFrames((current) => ({
+                          ...current,
+                          [entry.entry_id]: event.target.value,
+                        }))
+                      }}
+                      required
+                    />
+                  </label>
+                  <div className="review-actions">
+                    <button
+                      className="primary"
+                      type="submit"
+                      disabled={busyEntry === entry.entry_id || entry.status === 'processing'}
+                    >
+                      Save coach review
+                    </button>
+                    {entry.status === 'ready_for_analysis' && (
+                      <button
+                        className="secondary-action"
+                        type="button"
+                        disabled={busyEntry === entry.entry_id}
+                        onClick={() => void runPipeline(entry)}
+                      >
+                        {busyEntry === entry.entry_id ? 'Starting…' : 'Run analysis pipeline'}
+                      </button>
+                    )}
+                  </div>
                 </form>
-              </>
-            )}
-            {entry.status === 'ready_for_analysis' && entry.throw_style === 'standing' && (
-              <button
-                className="primary"
-                type="button"
-                disabled={busyEntry === entry.entry_id}
-                onClick={() => void runPipeline(entry)}
-              >
-                {busyEntry === entry.entry_id ? 'Starting…' : 'Run analysis pipeline'}
-              </button>
+              </aside>
+            </div>
             )}
           </article>
         ))}

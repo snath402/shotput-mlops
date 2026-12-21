@@ -203,6 +203,7 @@ try:
     backlog = api_get("/api/backlog")
     progress = api_get("/api/progress")
     attempts = api_get("/api/attempts")
+    rule_review_contract = api_get("/api/rule-review/contract")
 except requests.RequestException as exc:
     st.error(f"Could not reach the progress API at {API_URL}: {exc}")
     st.info("Start the API and Streamlit services using the dashboard instructions in README.md.")
@@ -239,6 +240,24 @@ with right:
         )
     else:
         st.info("No backlog items found.")
+
+with st.expander("Rule evidence review contract"):
+    st.caption(
+        f'Contract version {rule_review_contract["contract_version"]}. '
+        "No rule criteria or attempt-level rule findings are currently loaded."
+    )
+    st.dataframe(
+        pd.DataFrame(rule_review_contract["statuses"]).rename(columns={
+            "value": "State",
+            "description": "Meaning",
+        }),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.write("Rule provenance:", ", ".join(rule_review_contract["rule_source_fields"]))
+    st.write("Frame evidence:", ", ".join(rule_review_contract["frame_evidence_fields"]))
+    st.write("Adjudication trace:", ", ".join(rule_review_contract["adjudication_fields"]))
+    st.warning(rule_review_contract["official_judging_prohibition"])
 
 st.subheader("Attempt pipeline status")
 if attempts:

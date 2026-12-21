@@ -15,6 +15,7 @@ from shotput_mlops.multiview import (
     validate_camera_view_record,
     release_event_quality,
     validate_multiview_manifest,
+    validate_reconstruction_sequence,
 )
 
 
@@ -306,6 +307,69 @@ class TriangulationTests(unittest.TestCase):
         result = self.reconstruct(occluded)
         self.assertEqual(result.status, "insufficient_evidence")
         self.assertIn("occluded", result.reason)
+
+
+class ReconstructionSequenceValidationTests(TriangulationTests):
+    def test_reports_per_frame_reference_error_and_synthetic_scope(self) -> None:
+        frames = []
+        for frame_index, position in (
+            (30, self.position),
+            (31, np.asarray((0.21, 0.12, 5.02), dtype=float)),
+        ):
+            observations = [
+                projection_observation(
+                    camera,
+                    position,
+                    timestamp=1.0,
+                )
+                for camera in self.cameras.values()
+            ]
+            frames.append({
+                "frame_index": frame_index,
+                "landmark_id": "right_hip",
+                "observations": observations,
+                "reference_position_m": tuple(float(value) for value in position),
+            })
+
+        report = validate_reconstruction_sequence(
+            frames,
+            self.cameras,
+            synchronization_status="validated",
+            max_time_skew_seconds=0.01,
+            max_reprojection_error_px=0.5,
+            min_observation_confidence=0.5,
+        )
+
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["validation_reference"], "synthetic_projection")
+        self.assertFalse(report["athlete_accuracy_validated"])
+        self.assertEqual(report["summary"]["frame_count"], 2)
+        self.assertEqual(report["summary"]["available_count"], 2)
+        self.assertLess(report["summary"]["max_position_error_m"], 1e-6)
+        self.assertEqual(len(report["records"]), 2)
+        self.assertIn("not established", report["scope"])
+
+    def test_independent_reference_is_explicit_and_occlusion_is_recorded(self) -> None:
+        frames = [
+            {
+                "frame_index": 30,
+                "landmark_id": "right_hip",
+                "observations": [],
+                "reference_position_m": (0.2, 0.1, 5.0),
+            }
+        ]
+        report = validate_reconstruction_sequence(
+            frames,
+            self.cameras,
+            synchronization_status="validated",
+            max_time_skew_seconds=0.01,
+            max_reprojection_error_px=0.5,
+            min_observation_confidence=0.5,
+            validation_reference="motion_capture",
+        )
+        self.assertTrue(report["athlete_accuracy_validated"])
+        self.assertEqual(report["records"][0]["status"], "insufficient_evidence")
+        self.assertIn("At least two", report["records"][0]["reason"])
 
 
 if __name__ == "__main__":

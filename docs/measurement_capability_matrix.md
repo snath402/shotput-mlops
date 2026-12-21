@@ -81,3 +81,11 @@ The repository currently has no synchronized, calibrated multi-view shot-put
 recording or independent 3D reference. Synthetic projection tests verify the
 triangulation implementation only; they do not validate biomechanical accuracy on
 athlete movements.
+
+The reconstruction validation utility emits a schemaed frame-by-frame report with
+reconstructed and reference positions, 3D position error, reprojection RMS/max
+error, camera IDs, and insufficient-evidence reasons. It also identifies whether
+the reference was synthetic or independent. Synthetic projection and independent
+motion-capture/marker references are deliberately not collapsed into one accuracy
+claim: representative shot-put recordings and a suitable independent reference are
+still required before athlete 3D accuracy is marked validated.

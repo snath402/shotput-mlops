@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import PurePosixPath
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -192,6 +193,20 @@ class ReconstructionResult:
     camera_ids: tuple[str, ...]
     reason: str | None
     landmark_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ReconstructionValidationRecord:
+    frame_index: int
+    landmark_id: str
+    status: str
+    reconstructed_position_m: tuple[float, float, float] | None
+    reference_position_m: tuple[float, float, float] | None
+    position_error_m: float | None
+    reprojection_rms_px: float | None
+    reprojection_max_px: float | None
+    camera_ids: tuple[str, ...]
+    reason: str | None
 
 
 def _validate_calibration(calibration: CameraCalibration) -> None:
@@ -610,3 +625,148 @@ def reconstruct_landmark_3d(
         None,
         landmark_id,
     )
+
+
+def validate_reconstruction_sequence(
+    frames: Sequence[Mapping[str, Any]],
+    calibrations: dict[str, CameraCalibration],
+    *,
+    synchronization_status: str,
+    max_time_skew_seconds: float,
+    max_reprojection_error_px: float,
+    min_observation_confidence: float,
+    min_triangulation_angle_degrees: float = 5.0,
+    validation_reference: str = "synthetic_projection",
+) -> dict[str, Any]:
+    """Create a per-frame/per-landmark 3D reconstruction validation report.
+
+    Synthetic reference projections test software geometry only. They do not
+    validate the accuracy of pose detection or biomechanical interpretation on
+    shot-put movements. Athlete accuracy requires an independent reference.
+    """
+    if validation_reference not in {
+        "synthetic_projection",
+        "motion_capture",
+        "optical_marker",
+        "manual_measurement",
+        "other_independent_reference",
+    }:
+        raise ValueError("validation_reference is not one of the supported types")
+
+    records: list[ReconstructionValidationRecord] = []
+    position_errors: list[float] = []
+    rms_errors: list[float] = []
+    max_errors: list[float] = []
+
+    for row_number, frame in enumerate(frames):
+        if not isinstance(frame, Mapping):
+            raise ValueError(f"frames[{row_number}] must be an object")
+        frame_index = frame.get("frame_index")
+        if isinstance(frame_index, bool) or not isinstance(frame_index, int):
+            raise ValueError(f"frames[{row_number}].frame_index must be an integer")
+        landmark_id = frame.get("landmark_id")
+        observations = frame.get("observations")
+        if not isinstance(landmark_id, str) or not landmark_id.strip():
+            raise ValueError(f"frames[{row_number}].landmark_id must be non-empty")
+        if not isinstance(observations, list):
+            raise ValueError(f"frames[{row_number}].observations must be an array")
+
+        typed_observations: list[LandmarkObservation] = []
+        for observation in observations:
+            if not isinstance(observation, LandmarkObservation):
+                raise ValueError(
+                    f"frames[{row_number}].observations must contain "
+                    "LandmarkObservation objects"
+                )
+            typed_observations.append(observation)
+
+        result = reconstruct_landmark_3d(
+            typed_observations,
+            calibrations,
+            synchronization_status=synchronization_status,
+            max_time_skew_seconds=max_time_skew_seconds,
+            max_reprojection_error_px=max_reprojection_error_px,
+            min_observation_confidence=min_observation_confidence,
+            min_triangulation_angle_degrees=min_triangulation_angle_degrees,
+        )
+        reference = frame.get("reference_position_m")
+        if reference is None:
+            reference_position = None
+        else:
+            reference_array = np.asarray(reference, dtype=float)
+            if reference_array.shape != (3,) or not np.isfinite(reference_array).all():
+                raise ValueError(
+                    f"frames[{row_number}].reference_position_m must be a finite 3-vector"
+                )
+            reference_position = tuple(float(value) for value in reference_array)
+
+        position_error = None
+        if (
+            result.status == "available"
+            and result.position_m is not None
+            and reference_position is not None
+        ):
+            position_error = float(np.linalg.norm(
+                np.asarray(result.position_m, dtype=float)
+                - np.asarray(reference_position, dtype=float)
+            ))
+            position_errors.append(position_error)
+        if result.reprojection_rms_px is not None:
+            rms_errors.append(result.reprojection_rms_px)
+        if result.reprojection_max_px is not None:
+            max_errors.append(result.reprojection_max_px)
+
+        records.append(ReconstructionValidationRecord(
+            frame_index=frame_index,
+            landmark_id=result.landmark_id or landmark_id,
+            status=result.status,
+            reconstructed_position_m=result.position_m,
+            reference_position_m=reference_position,
+            position_error_m=position_error,
+            reprojection_rms_px=result.reprojection_rms_px,
+            reprojection_max_px=result.reprojection_max_px,
+            camera_ids=result.camera_ids,
+            reason=result.reason,
+        ))
+
+    available = sum(record.status == "available" for record in records)
+    summary = {
+        "frame_count": len(records),
+        "available_count": available,
+        "insufficient_evidence_count": len(records) - available,
+        "available_fraction": (
+            available / len(records) if records else 0.0
+        ),
+        "mean_position_error_m": (
+            float(np.mean(position_errors)) if position_errors else None
+        ),
+        "max_position_error_m": (
+            float(np.max(position_errors)) if position_errors else None
+        ),
+        "mean_reprojection_rms_px": (
+            float(np.mean(rms_errors)) if rms_errors else None
+        ),
+        "mean_reprojection_max_px": (
+            float(np.mean(max_errors)) if max_errors else None
+        ),
+    }
+    return {
+        "schema_version": 1,
+        "validation_reference": validation_reference,
+        "athlete_accuracy_validated": (
+            validation_reference != "synthetic_projection"
+        ),
+        "scope": (
+            "Synthetic or independent-reference validation only; shot-put athlete "
+            "measurement accuracy is not established without representative "
+            "calibrated motion and an independent reference."
+        ),
+        "quality_thresholds": {
+            "max_time_skew_seconds": max_time_skew_seconds,
+            "max_reprojection_error_px": max_reprojection_error_px,
+            "min_observation_confidence": min_observation_confidence,
+            "min_triangulation_angle_degrees": min_triangulation_angle_degrees,
+        },
+        "summary": summary,
+        "records": [vars(record) for record in records],
+    }

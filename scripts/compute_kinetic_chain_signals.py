@@ -15,6 +15,12 @@ from pathlib import Path
 import cv2
 import matplotlib.pyplot as plt
 
+from shotput_mlops.kinematics import (
+    compute_angular_kinematics,
+    coordination_timing,
+    kinematics_metadata,
+)
+
 
 MIN_VISIBILITY = 0.5
 
@@ -116,6 +122,16 @@ def main() -> None:
         "support_elbow_angle_deg", "throw_wrist_speed_torso_lengths_s",
         "support_wrist_speed_torso_lengths_s",
         "support_shoulder_speed_torso_lengths_s",
+        "throw_knee_angular_velocity_deg_s",
+        "throw_knee_angular_acceleration_deg_s2",
+        "support_knee_angular_velocity_deg_s",
+        "support_knee_angular_acceleration_deg_s2",
+        "pelvis_angular_velocity_deg_s",
+        "pelvis_angular_acceleration_deg_s2",
+        "throw_elbow_angular_velocity_deg_s",
+        "throw_elbow_angular_acceleration_deg_s2",
+        "shoulder_pelvis_relative_orientation_velocity_deg_s",
+        "shoulder_pelvis_relative_orientation_acceleration_deg_s2",
     ]
     signal_specs = [
         ("throw_knee_angle_deg", "Throw knee (°)", (0, 180)),
@@ -297,6 +313,49 @@ def main() -> None:
                 },
             }
 
+        times = [float(row["timestamp_seconds"]) for row in output_rows]
+        derivative_specs = [
+            ("throw_knee_angle_deg",
+             "throw_knee_angular_velocity_deg_s",
+             "throw_knee_angular_acceleration_deg_s2",
+             "Throwing-side knee angle"),
+            ("support_knee_angle_deg",
+             "support_knee_angular_velocity_deg_s",
+             "support_knee_angular_acceleration_deg_s2",
+             "Block-side knee angle"),
+            ("pelvis_axis_angle_deg",
+             "pelvis_angular_velocity_deg_s",
+             "pelvis_angular_acceleration_deg_s2",
+             "Pelvis-axis orientation"),
+            ("throw_elbow_angle_deg",
+             "throw_elbow_angular_velocity_deg_s",
+             "throw_elbow_angular_acceleration_deg_s2",
+             "Throwing elbow angle"),
+            ("shoulder_pelvis_separation_signed_deg",
+             "shoulder_pelvis_relative_orientation_velocity_deg_s",
+             "shoulder_pelvis_relative_orientation_acceleration_deg_s2",
+             "Shoulder-pelvis relative orientation"),
+        ]
+        peak_times_from_release = {"release": 0.0}
+        for source_field, velocity_field, acceleration_field, label in derivative_specs:
+            series = compute_angular_kinematics(
+                times,
+                [row[source_field] if row[source_field] else None for row in output_rows],
+                signal_name=f"{athlete_id} {label}",
+            )
+            peak_times_from_release[label] = (
+                series.peak_velocity_time_s - release_time
+                if series.peak_velocity_time_s is not None
+                else None
+            )
+            for row, velocity, acceleration in zip(
+                output_rows,
+                series.velocity_deg_s,
+                series.acceleration_deg_s2,
+            ):
+                row[velocity_field] = optional_number(velocity)
+                row[acceleration_field] = optional_number(acceleration)
+
         output_path = attempt_dir / "processed" / f"{attempt_name}_kinetic_chain_signals_v3.csv"
         if output_path.exists():
             raise FileExistsError(f"Output exists; choose a new filename: {output_path}")
@@ -305,6 +364,13 @@ def main() -> None:
             writer = csv.DictWriter(destination, fieldnames=output_fields)
             writer.writeheader()
             writer.writerows(output_rows)
+        metadata_path = output_path.with_name(output_path.stem + "_kinematics_metadata.json")
+        metadata = kinematics_metadata(fps)
+        metadata["coordination_timing"] = coordination_timing(
+            peak_times_from_release,
+            reference_segment="release",
+        )
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         athlete_results.append((athlete, output_rows, output_path))
         print(f"{athlete_id}: {len(output_rows)} release-window rows -> {output_path}")
 

@@ -32,6 +32,11 @@ reason. Physical position, speed, acceleration, force, and release angle are alw
 null/unavailable. No acceleration estimate is made from these sparse/noisy points.
 Model-origin points are never promoted to qualified measurements.
 
+The output also summarizes the review track: `track_status`, visible frame count,
+missing-track intervals, single-track identity status, mean observation confidence,
+and whether confidence came from the review record. Missing intervals are explicit;
+they are not interpolated into a continuous identity or trajectory.
+
 ## Integration boundary
 
 This prototype does not open or modify video and is not called by the standing-throw

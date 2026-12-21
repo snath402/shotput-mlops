@@ -41,6 +41,17 @@ class ShotTrackingReviewTests(unittest.TestCase):
 
         self.assertEqual(result["release"]["status"], "available")
         self.assertEqual(result["release"]["frame_index"], 4)
+        self.assertEqual(result["track_quality"]["track_status"], "human_reviewed")
+        self.assertEqual(
+            result["track_quality"]["identity_status"],
+            "single_reviewed_identity",
+        )
+        self.assertEqual(
+            result["track_quality"]["visible_frame_count"], 3
+        )
+        self.assertGreater(
+            len(result["track_quality"]["missing_track_intervals"]), 0
+        )
         trajectory = result["trajectory"]
         self.assertEqual(trajectory["status"], "qualified")
         self.assertEqual(trajectory["coordinate_space"], "image_px")
@@ -66,6 +77,14 @@ class ShotTrackingReviewTests(unittest.TestCase):
         self.assertEqual(result["trajectory"]["status"], "insufficient_evidence")
         self.assertIn("human review", result["trajectory"]["reason"])
         self.assertEqual(len(result["trajectory"]["points"]), 3)
+        self.assertEqual(
+            result["track_quality"]["track_status"],
+            "insufficient_evidence",
+        )
+        self.assertEqual(
+            result["track_quality"]["identity_status"],
+            "identity_not_confirmed",
+        )
 
     def test_unknown_camera_motion_and_variable_timing_gate_trajectory(self) -> None:
         record = review_record()

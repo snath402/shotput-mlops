@@ -113,3 +113,24 @@ The repository currently has no synchronized force-platform and validated 3D
 shot-put dataset. Implementation and athlete-level estimates remain blocked until
 the required sensors, protocol, reviewer approval, and validation data are
 available.
+
+## Whole-body angular-momentum prototype
+
+A whole-body estimate is formed from the sum of segment rotational angular
+momentum and centre-of-mass translational angular momentum about a declared
+reference point:
+
+- `H_segment = I_segment @ omega_segment`
+- `H_COM = r_COM x (m_segment @ v_COM)`
+- `H_total = sum(H_segment + H_COM)`
+
+The implementation requires validated 3D segment kinematics, a validated
+anthropometric segment model, a declared world or laboratory frame, and a
+declared reference point. Missing or unvalidated inputs return
+`insufficient_evidence`; 2D pose, image-space angles, and hip proxies are not
+accepted as 3D kinematics. These estimates are not joint torque or external moment.
+
+The present prototype does not quantify uncertainty. It therefore reports
+uncertainty as `not_quantified` and must not be presented as a measured or
+review-ready athlete result. Athlete-specific validation, uncertainty propagation,
+and independent review remain requirements before this output is enabled.

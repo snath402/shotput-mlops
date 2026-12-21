@@ -259,9 +259,68 @@ def analyze_shot_review(review: Mapping[str, Any]) -> dict[str, Any]:
             "segments": segments,
         })
 
+    visible_observations = [
+        row for row in observations if row["visibility"] == "visible"
+    ]
+    missing_intervals: list[dict[str, int]] = []
+    run_start: int | None = None
+    for frame_index in range(frame_count):
+        present = any(row["frame_index"] == frame_index for row in visible_observations)
+        if not present and run_start is None:
+            run_start = frame_index
+        if present and run_start is not None:
+            missing_intervals.append({
+                "start_frame": run_start,
+                "end_frame": frame_index - 1,
+            })
+            run_start = None
+    if run_start is not None:
+        missing_intervals.append({
+            "start_frame": run_start,
+            "end_frame": frame_count - 1,
+        })
+
+    confidence_values = [
+        float(row["confidence"])
+        for row in visible_observations
+        if row["confidence"] is not None
+    ]
+    track_sources = {row["source"] for row in visible_observations}
+    track_quality = {
+        "track_status": (
+            "human_reviewed"
+            if visible_observations
+            and track_sources == {"human_confirmed"}
+            else "insufficient_evidence"
+        ),
+        "visible_frame_count": len(visible_observations),
+        "missing_track_intervals": missing_intervals,
+        "identity_status": (
+            "single_reviewed_identity"
+            if visible_observations and track_sources == {"human_confirmed"}
+            else "identity_not_confirmed"
+        ),
+        "mean_confidence": (
+            sum(confidence_values) / len(confidence_values)
+            if confidence_values
+            else None
+        ),
+        "confidence_source": (
+            "review_observation_confidence"
+            if confidence_values
+            else "not_recorded"
+        ),
+        "reason": (
+            "All supplied visible observations are human-confirmed as one track."
+            if visible_observations and track_sources == {"human_confirmed"}
+            else "Automatic/model points or missing observations prevent an identity-confirmed track."
+        ),
+    }
+
     return {
         "schema_version": 1,
         "attempt_id": attempt_id,
+        "track_quality": track_quality,
         "release": {
             "status": release_status,
             "outcome": outcome,

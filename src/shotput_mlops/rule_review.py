@@ -7,36 +7,36 @@ from enum import StrEnum
 from typing import Any
 
 
-class RuleReviewStatus(StrEnum):
+class RuleReviewOutcome(StrEnum):
     NO_ISSUE_OBSERVED = "no_issue_observed"
-    POTENTIAL_FAILURE = "potential_failure"
+    REVIEW_REQUIRED = "review_required"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
-    HUMAN_ADJUDICATION = "human_adjudication"
+    NOT_APPLICABLE = "not_applicable"
 
 
-ADJUDICATED_DECISIONS = (
-    RuleReviewStatus.NO_ISSUE_OBSERVED,
-    RuleReviewStatus.POTENTIAL_FAILURE,
-    RuleReviewStatus.INSUFFICIENT_EVIDENCE,
-)
+class AdjudicationStatus(StrEnum):
+    NOT_REQUESTED = "not_requested"
+    PENDING = "pending"
+    COMPLETED = "completed"
+
 
 OFFICIAL_JUDGING_PROHIBITION = (
     "This is an evidence-review aid, not an official judge decision or competition result."
 )
 
-STATUS_DESCRIPTIONS = {
-    RuleReviewStatus.NO_ISSUE_OBSERVED.value: (
+OUTCOME_DESCRIPTIONS = {
+    RuleReviewOutcome.NO_ISSUE_OBSERVED.value: (
         "No issue was observed in the available evidence; this is not a guarantee "
         "that no rule issue occurred."
     ),
-    RuleReviewStatus.POTENTIAL_FAILURE.value: (
-        "A candidate issue was observed and must be reviewed by a human."
+    RuleReviewOutcome.REVIEW_REQUIRED.value: (
+        "Evidence needs human review; this outcome is not a finding of a rule breach."
     ),
-    RuleReviewStatus.INSUFFICIENT_EVIDENCE.value: (
+    RuleReviewOutcome.INSUFFICIENT_EVIDENCE.value: (
         "Visibility, camera coverage, or other evidence is inadequate to assess."
     ),
-    RuleReviewStatus.HUMAN_ADJUDICATION.value: (
-        "A human reviewer recorded a traceable adjudication for this review."
+    RuleReviewOutcome.NOT_APPLICABLE.value: (
+        "The confirmed rules exclude this check; a reason is required."
     ),
 }
 
@@ -77,6 +77,7 @@ class FrameEvidence:
     """A source-video frame interval supporting or limiting an observation."""
 
     source_video_ref: str
+    camera_id: str
     start_frame: int
     end_frame: int
     description: str
@@ -84,7 +85,9 @@ class FrameEvidence:
     confidence: float | None = None
 
     def __post_init__(self) -> None:
-        for field_name in ("source_video_ref", "description", "camera_coverage"):
+        for field_name in (
+            "source_video_ref", "camera_id", "description", "camera_coverage",
+        ):
             if not getattr(self, field_name).strip():
                 raise ValueError(f"{field_name} cannot be empty")
         if self.start_frame < 0 or self.end_frame < self.start_frame:
@@ -100,7 +103,7 @@ class HumanAdjudication:
     adjudication_id: str
     reviewer_id: str
     adjudicated_at: str
-    decision: RuleReviewStatus
+    decision: RuleReviewOutcome
     rationale: str
     supersedes_adjudication_id: str | None = None
 
@@ -110,38 +113,73 @@ class HumanAdjudication:
         ):
             if not getattr(self, field_name).strip():
                 raise ValueError(f"{field_name} cannot be empty")
-        if self.decision not in ADJUDICATED_DECISIONS:
-            raise ValueError("adjudication decision must be a terminal review state")
+        if not isinstance(self.decision, RuleReviewOutcome):
+            raise ValueError("adjudication decision must be a supported review outcome")
 
 
 @dataclass(frozen=True)
 class RuleReview:
-    """Attempt-level observation linked to a versioned rule and frame evidence."""
+    """One check's observed outcome, separate from adjudication and official result."""
 
     attempt_id: str
+    check_id: str
     rule_id: str
     specification_version: str
-    status: RuleReviewStatus
+    outcome: RuleReviewOutcome
     camera_coverage: str
     evidence: tuple[FrameEvidence, ...] = ()
     confidence: float | None = None
+    source_name: str | None = None
+    source_edition: str | None = None
+    source_rule_reference: str | None = None
+    reason: str | None = None
+    adjudication_status: AdjudicationStatus = AdjudicationStatus.NOT_REQUESTED
     adjudication: HumanAdjudication | None = None
+    official_result: str | None = None
 
     def __post_init__(self) -> None:
-        if self.status not in tuple(RuleReviewStatus):
-            raise ValueError("status must be a supported rule-review state")
+        if not isinstance(self.outcome, RuleReviewOutcome):
+            raise ValueError("outcome must be a supported per-check outcome")
         for field_name in (
-            "attempt_id", "rule_id", "specification_version", "camera_coverage",
+            "attempt_id", "check_id", "rule_id", "specification_version",
+            "camera_coverage",
         ):
             if not getattr(self, field_name).strip():
                 raise ValueError(f"{field_name} cannot be empty")
-        if self.status == RuleReviewStatus.POTENTIAL_FAILURE and not self.evidence:
-            raise ValueError("potential_failure requires linked frame evidence")
-        if self.status == RuleReviewStatus.HUMAN_ADJUDICATION:
+        if (
+            self.outcome == RuleReviewOutcome.NO_ISSUE_OBSERVED
+            and not self.evidence
+        ):
+            raise ValueError(
+                "no_issue_observed requires sufficient linked frame evidence"
+            )
+        if self.outcome == RuleReviewOutcome.REVIEW_REQUIRED:
+            if not self.evidence:
+                raise ValueError("review_required requires linked frame evidence")
+            for field_name in (
+                "source_name", "source_edition", "source_rule_reference",
+            ):
+                value = getattr(self, field_name)
+                if value is None or not value.strip():
+                    raise ValueError(
+                        f"review_required requires {field_name} source provenance"
+                    )
+        if self.outcome == RuleReviewOutcome.NOT_APPLICABLE:
+            if self.reason is None or not self.reason.strip():
+                raise ValueError("not_applicable requires a reason")
+        if not isinstance(self.adjudication_status, AdjudicationStatus):
+            raise ValueError("adjudication_status must be a supported state")
+        if self.adjudication_status == AdjudicationStatus.COMPLETED:
             if self.adjudication is None:
-                raise ValueError("human_adjudication status requires an adjudication record")
+                raise ValueError("completed adjudication requires a traceable record")
         elif self.adjudication is not None:
-            raise ValueError("adjudication records require human_adjudication status")
+            raise ValueError("adjudication record requires completed adjudication_status")
+        if self.official_result is not None and not self.official_result.strip():
+            raise ValueError("official_result cannot be empty")
+        for field_name in ("source_name", "source_edition", "source_rule_reference"):
+            value = getattr(self, field_name)
+            if value is not None and not value.strip():
+                raise ValueError(f"{field_name} cannot be empty")
         if self.confidence is not None and not 0.0 <= self.confidence <= 1.0:
             raise ValueError("confidence must be between 0 and 1")
 
@@ -149,7 +187,8 @@ class RuleReview:
 def rule_review_to_dict(review: RuleReview) -> dict[str, Any]:
     """Serialize a validated review for storage or API transport."""
     data = asdict(review)
-    data["status"] = review.status.value
+    data["outcome"] = review.outcome.value
+    data["adjudication_status"] = review.adjudication_status.value
     if review.adjudication is not None:
         data["adjudication"]["decision"] = review.adjudication.decision.value
     return data
@@ -158,23 +197,30 @@ def rule_review_to_dict(review: RuleReview) -> dict[str, Any]:
 def contract_payload() -> dict[str, Any]:
     """Return displayable contract metadata without inventing rule criteria."""
     return {
-        "contract_version": "1.0.0",
-        "statuses": [
-            {"value": status.value, "description": STATUS_DESCRIPTIONS[status.value]}
-            for status in RuleReviewStatus
+        "contract_version": "2.0.0",
+        "outcomes": [
+            {"value": outcome.value, "description": OUTCOME_DESCRIPTIONS[outcome.value]}
+            for outcome in RuleReviewOutcome
         ],
+        "statuses": [
+            {"value": outcome.value, "description": OUTCOME_DESCRIPTIONS[outcome.value]}
+            for outcome in RuleReviewOutcome
+        ],
+        "adjudication_statuses": [status.value for status in AdjudicationStatus],
         "rule_source_fields": [
             "rule_id", "specification_version", "source_name", "source_edition",
             "source_rule_reference", "criterion_text", "observable_evidence",
             "exceptions", "human_review_required",
         ],
         "frame_evidence_fields": [
-            "source_video_ref", "start_frame", "end_frame", "description",
+            "source_video_ref", "camera_id", "start_frame", "end_frame", "description",
             "camera_coverage", "confidence",
         ],
         "adjudication_fields": [
             "adjudication_id", "reviewer_id", "adjudicated_at", "decision",
             "rationale", "supersedes_adjudication_id",
         ],
+        "official_result_fields": ["official_result"],
+        "not_applicable_reason_required": True,
         "official_judging_prohibition": OFFICIAL_JUDGING_PROHIBITION,
     }

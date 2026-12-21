@@ -349,19 +349,25 @@ class ProgressApiTests(unittest.TestCase):
         response = self.client.get("/api/rule-review/contract")
         self.assertEqual(response.status_code, 200)
         contract = response.json()
-        self.assertEqual(contract["contract_version"], "1.0.0")
+        self.assertEqual(contract["contract_version"], "2.0.0")
         self.assertEqual(
             [item["value"] for item in contract["statuses"]],
             [
                 "no_issue_observed",
-                "potential_failure",
+                "review_required",
                 "insufficient_evidence",
-                "human_adjudication",
+                "not_applicable",
             ],
         )
         self.assertIn("specification_version", contract["rule_source_fields"])
         self.assertIn("start_frame", contract["frame_evidence_fields"])
         self.assertIn("reviewer_id", contract["adjudication_fields"])
+        self.assertEqual(
+            contract["adjudication_statuses"],
+            ["not_requested", "pending", "completed"],
+        )
+        self.assertIn("official_result", contract["official_result_fields"])
+        self.assertTrue(contract["not_applicable_reason_required"])
         self.assertIn("not an official judge decision", contract["official_judging_prohibition"])
 
     def test_attempt_asset_endpoint_only_serves_available_allowlisted_images(self) -> None:

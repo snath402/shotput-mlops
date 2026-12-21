@@ -95,6 +95,8 @@ Shot-object tracking and release/trajectory evidence are also not automated or v
 
 The React dashboard and authenticated FastAPI service run together at <http://localhost:8000>. It combines project progress, attempt review, dated video logs, comparisons, uploads, coach review, and admin user management. Uploads and admin operations write to local data stores; source videos are served only through authenticated routes. The optional static comparison site remains a separate service on port 8080.
 
+Uploads use the bounded technique registry and record the selected approach and competition/training context; unknown values remain unknown rather than being inferred from video. The registry and evidence/profile contracts are foundations, not style-specific analysis pipelines: only the existing power-position standing workflow can currently be analyzed. Glide, turn, shuffle, and seated uploads are retained for review but are not analyzed. Competition profile fields, phase/event annotations, and rule-review outcomes do not produce official classifications or judging decisions. See [`configs/technique_profiles.schema.json`](configs/technique_profiles.schema.json), [`configs/competition_profile.schema.json`](configs/competition_profile.schema.json), and [`configs/technique_event_evidence.schema.yaml`](configs/technique_event_evidence.schema.yaml).
+
 Start the dashboard from the project root:
 
 ```powershell

@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shot-put technique selection",
+  "description": "A bounded human-reported technique and attempt context. Neither is inferred from video.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "context", "confirmation_provenance"],
+  "properties": {
+    "protocol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "family",
+        "display_label",
+        "supported_contexts",
+        "default_context_hint"
+      ],
+      "properties": {
+        "id": {
+          "enum": [
+            "front_end",
+            "front_standing",
+            "side_standing",
+            "standing_unspecified",
+            "standing_power_position",
+            "side_shuffle",
+            "step_back",
+            "step_through",
+            "short_glide",
+            "half_glide",
+            "full_glide",
+            "quarter_turn",
+            "half_turn",
+            "three_quarter_turn",
+            "full_turn",
+            "south_african",
+            "south_african_step_in",
+            "full_spin",
+            "seated_put",
+            "seated_put_with_holding_bar",
+            "seated_put_without_holding_bar",
+            "unknown_unconfirmed"
+          ]
+        },
+        "family": {
+          "enum": [
+            "stationary",
+            "step_shuffle",
+            "linear_glide",
+            "rotational",
+            "seated_put",
+            "unknown"
+          ]
+        },
+        "display_label": {"type": "string", "minLength": 1},
+        "supported_contexts": {
+          "type": "array",
+          "items": {"enum": ["competition", "training"]},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "default_context_hint": {
+          "enum": ["competition", "training", null]
+        }
+      }
+    },
+    "context": {
+      "description": "Actual context for this attempt; explicitly record it rather than copying the protocol hint.",
+      "enum": ["competition", "training", null]
+    },
+    "confirmation_provenance": {
+      "description": "Human or competition-record source confirming the technique; video/model inference is not valid.",
+      "enum": [
+        "unconfirmed",
+        "coach_confirmed",
+        "athlete_confirmed",
+        "competition_record"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "front_end"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "stationary"},
+              "display_label": {"const": "Front-End (Local Training Label)"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "front_standing"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "stationary"},
+              "display_label": {"const": "Front Standing"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "side_standing"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "stationary"},
+              "display_label": {"const": "Side Standing"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "standing_unspecified"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "stationary"},
+              "display_label": {"const": "Standing (Variant Unspecified)"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "standing_power_position"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "stationary"},
+              "display_label": {"const": "Power Position"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "side_shuffle"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "step_shuffle"},
+              "display_label": {"const": "Side Shuffle"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "step_back"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "step_shuffle"},
+              "display_label": {"const": "Step Back"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "step_through"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "step_shuffle"},
+              "display_label": {"const": "Step Through"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "short_glide"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "linear_glide"},
+              "display_label": {"const": "Short Glide"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "half_glide"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "linear_glide"},
+              "display_label": {"const": "Half Glide"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "full_glide"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "linear_glide"},
+              "display_label": {"const": "Full Glide"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "quarter_turn"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "Quarter Turn"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "half_turn"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "Half Turn"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "three_quarter_turn"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "Three-Quarter Turn"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "full_turn"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "Full Turn"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "south_african"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "South African"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "south_african_step_in"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "South African Step-In"},
+              "supported_contexts": {"const": ["training"]},
+              "default_context_hint": {"const": "training"}
+            }
+          },
+          "context": {"enum": ["training", null]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "full_spin"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "rotational"},
+              "display_label": {"const": "Full Spin"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "seated_put"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "seated_put"},
+              "display_label": {"const": "Seated Put (Setup Unspecified)"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "seated_put_with_holding_bar"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "seated_put"},
+              "display_label": {"const": "Seated Put (With Holding Bar)"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "seated_put_without_holding_bar"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "seated_put"},
+              "display_label": {"const": "Seated Put (Without Holding Bar)"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": "competition"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"protocol": {"properties": {"id": {"const": "unknown_unconfirmed"}}}}},
+      "then": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "family": {"const": "unknown"},
+              "display_label": {"const": "Unknown / Unconfirmed"},
+              "supported_contexts": {"const": ["competition", "training"]},
+              "default_context_hint": {"const": null}
+            }
+          },
+          "confirmation_provenance": {"const": "unconfirmed"}
+        }
+      }
+    }
+  ]
+}

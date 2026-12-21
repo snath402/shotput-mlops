@@ -1,0 +1,196 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://shotput-mlops.local/schemas/technique-event-evidence.schema.yaml
+title: Technique and phase-event evidence for one physical attempt
+description: >
+  Human-reviewed descriptive evidence only. This record does not infer sport
+  class, technique, event timing, or technique quality. Frame ranges are inclusive.
+type: object
+additionalProperties: false
+required:
+  - attempt_id
+  - reviewer_id
+  - context
+  - approach
+  - approach_source
+  - variant
+  - throwing_hand
+  - recovery
+  - camera
+  - frame_count
+  - visible_phase_coverage
+  - events
+  - seated_setup
+  - holding_bar
+  - landmarks
+properties:
+  attempt_id:
+    type: string
+    minLength: 1
+    description: Stable identifier for exactly one physical attempt.
+  reviewer_id:
+    type: string
+    minLength: 1
+    description: Pseudonymous identifier for the human annotator.
+  context:
+    enum: [competition, training]
+  approach:
+    enum: [stationary, step_shuffle, linear_glide, rotational, seated_put, unknown]
+    description: Only an explicitly reviewer- or coach-confirmed label; never inferred.
+  approach_source:
+    enum: [human_reviewer, coach_confirmed, unknown]
+  variant:
+    type: [string, "null"]
+    description: Optional descriptive variant, e.g. full glide or half turn.
+  throwing_hand:
+    enum: [left, right, unknown]
+  recovery:
+    enum: [reverse, non_reverse, unknown]
+  camera:
+    type: object
+    additionalProperties: false
+    required: [camera_id, view, fps]
+    properties:
+      camera_id: {type: string, minLength: 1}
+      view: {enum: [side, front, rear, oblique, unknown]}
+      fps: {type: [number, "null"], exclusiveMinimum: 0}
+  frame_count:
+    type: integer
+    minimum: 1
+  visible_phase_coverage:
+    type: array
+    description: >
+      Explicit per-phase coverage. A clipped approach should be unknown/not_visible,
+      not not_observed; phases outside the clip are not inferred.
+    items: {$ref: "#/$defs/phaseCoverage"}
+  events:
+    type: array
+    description: >
+      Reviewer-marked ranges in reviewer order. Ranges may overlap; no fixed
+      technique sequence is imposed. Omitted events remain unannotated/unknown.
+    items: {$ref: "#/$defs/event"}
+  seated_setup:
+    oneOf:
+      - {$ref: "#/$defs/seatedSetup"}
+      - {type: "null"}
+  holding_bar:
+    oneOf:
+      - {$ref: "#/$defs/holdingBar"}
+      - {type: "null"}
+  landmarks:
+    type: array
+    items: {$ref: "#/$defs/landmark"}
+allOf:
+  - if: {properties: {approach: {const: unknown}}}
+    then:
+      properties: {approach_source: {const: unknown}}
+    else:
+      properties:
+        approach_source: {enum: [human_reviewer, coach_confirmed]}
+  - if: {properties: {approach: {const: seated_put}}}
+    then:
+      properties:
+        seated_setup: {$ref: "#/$defs/seatedSetup"}
+        holding_bar: {$ref: "#/$defs/holdingBar"}
+    else:
+      properties:
+        seated_setup: {type: "null"}
+        holding_bar: {type: "null"}
+$defs:
+  outcome: {enum: [visible, ambiguous, not_visible, not_observed]}
+  phaseCoverage:
+    type: object
+    additionalProperties: false
+    required: [phase, outcome, frame_start, frame_end, note]
+    properties:
+      phase: {type: string, minLength: 1}
+      outcome: {$ref: "#/$defs/outcome"}
+      frame_start: {type: [integer, "null"], minimum: 0}
+      frame_end: {type: [integer, "null"], minimum: 0}
+      note: {type: string}
+    allOf:
+      - if: {properties: {outcome: {enum: [visible, ambiguous]}}}
+        then:
+          properties:
+            frame_start: {type: integer, minimum: 0}
+            frame_end: {type: integer, minimum: 0}
+      - if: {properties: {outcome: {enum: [ambiguous, not_visible, not_observed]}}}
+        then:
+          properties: {note: {type: string, minLength: 1}}
+      - if: {properties: {outcome: {enum: [not_visible, not_observed]}}}
+        then:
+          properties:
+            frame_start: {type: "null"}
+            frame_end: {type: "null"}
+  event:
+    type: object
+    additionalProperties: false
+    required:
+      - order_index
+      - event_name
+      - phase
+      - outcome
+      - frame_start
+      - frame_end
+      - confidence
+      - note
+    properties:
+      order_index: {type: integer, minimum: 0}
+      event_name: {type: string, minLength: 1}
+      phase: {type: string, minLength: 1}
+      outcome: {$ref: "#/$defs/outcome"}
+      frame_start: {type: [integer, "null"], minimum: 0}
+      frame_end: {type: [integer, "null"], minimum: 0}
+      confidence: {type: [number, "null"], minimum: 0, maximum: 1}
+      note: {type: string}
+    allOf:
+      - if: {properties: {outcome: {enum: [visible, ambiguous]}}}
+        then:
+          properties:
+            frame_start: {type: integer, minimum: 0}
+            frame_end: {type: integer, minimum: 0}
+      - if: {properties: {outcome: {enum: [ambiguous, not_visible, not_observed]}}}
+        then:
+          properties: {note: {type: string, minLength: 1}}
+      - if: {properties: {outcome: {enum: [not_visible, not_observed]}}}
+        then:
+          properties:
+            frame_start: {type: "null"}
+            frame_end: {type: "null"}
+  seatedSetup:
+    type: object
+    additionalProperties: false
+    required:
+      - seat_type
+      - orientation
+      - stationary_at_start
+      - seat_contact_through_landing
+      - note
+    properties:
+      seat_type: {type: [string, "null"]}
+      orientation: {enum: [front, side, unknown]}
+      stationary_at_start: {$ref: "#/$defs/outcome"}
+      seat_contact_through_landing: {$ref: "#/$defs/outcome"}
+      note: {type: string}
+  holdingBar:
+    type: object
+    additionalProperties: false
+    required: [present, used_for_support, description, inspection_reference]
+    properties:
+      present: {type: [boolean, "null"]}
+      used_for_support: {type: [boolean, "null"]}
+      description: {type: string}
+      inspection_reference: {type: [string, "null"]}
+  landmark:
+    type: object
+    additionalProperties: false
+    required: [landmark, status, note]
+    properties:
+      landmark: {type: string, minLength: 1}
+      status:
+        enum:
+          - available
+          - anatomical_unavailable
+          - occluded
+          - tracking_error
+          - not_assessed
+      note: {type: string}

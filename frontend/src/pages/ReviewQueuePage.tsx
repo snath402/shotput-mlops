@@ -6,6 +6,9 @@ type QueueEntry = {
   athlete_id: string
   entry_date: string
   throw_style: string
+  technique_protocol_id?: string | null
+  technique_label?: string | null
+  attempt_context?: 'competition' | 'training' | null
   throwing_hand: string
   camera_view: string
   notes: string
@@ -169,7 +172,12 @@ export default function ReviewQueuePage() {
               <span className="athlete">{entry.athlete_id}</span>
               <span className={`pill pill-${entry.status}`}>{entry.status.replaceAll('_', ' ')}</span>
             </header>
-            <h2 className="card-title">{entry.entry_date} · {entry.throw_style.replaceAll('_', ' ')}</h2>
+            <h2 className="card-title">
+              {entry.entry_date} · {entry.technique_label ?? entry.throw_style.replaceAll('_', ' ')}
+            </h2>
+            {entry.attempt_context && (
+              <p className="muted">Recorded context: {entry.attempt_context}</p>
+            )}
             <p className="muted">{entry.throwing_hand} hand · {entry.frame_count} frames</p>
             {entry.notes && <p>{entry.notes}</p>}
             {entry.error && <p className="error">Pipeline error: {entry.error}</p>}

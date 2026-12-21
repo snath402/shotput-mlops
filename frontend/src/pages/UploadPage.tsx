@@ -12,8 +12,29 @@ type UploadResult = {
   athlete_id: string
   entry_date: string
   throw_style: string
+  technique_protocol_id: string
+  attempt_context: string | null
   status: string
   frame_count: number
+}
+
+type TechniqueProtocol = {
+  id: string
+  family: string
+  display_label: string
+  supported_contexts: Array<'competition' | 'training'>
+  default_context_hint: 'competition' | 'training' | null
+}
+
+type AttemptContextChoice = 'competition' | 'training' | 'unknown'
+
+const FAMILY_LABELS: Record<string, string> = {
+  stationary: 'Stationary',
+  step_shuffle: 'Step / shuffle',
+  linear_glide: 'Glide',
+  rotational: 'Turn / rotational',
+  seated_put: 'Seated',
+  unknown: 'Unknown',
 }
 
 function localDate() {
@@ -25,9 +46,15 @@ function localDate() {
 export default function UploadPage() {
   const { data: user } = useApi<AuthUser>('/api/auth/me')
   const { data: athletes, error: athletesError } = useApi<string[]>('/api/athletes')
+  const { data: techniques, error: techniquesError } =
+    useApi<TechniqueProtocol[]>('/api/techniques')
   const [result, setResult] = useState<UploadResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [selectedProtocol, setSelectedProtocol] = useState('standing_power_position')
+  const [selectedContext, setSelectedContext] =
+    useState<AttemptContextChoice>('unknown')
+  const selectedTechnique = techniques?.find(({ id }) => id === selectedProtocol)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -48,6 +75,8 @@ export default function UploadPage() {
       }
       setResult(await response.json() as UploadResult)
       form.reset()
+      setSelectedProtocol('standing_power_position')
+      setSelectedContext('unknown')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Upload failed')
     } finally {
@@ -63,6 +92,7 @@ export default function UploadPage() {
         confirms the camera view and release frame.
       </p>
       {athletesError && <p className="error">Could not load athlete list: {athletesError}</p>}
+      {techniquesError && <p className="error">Could not load technique list: {techniquesError}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {result && (
         <p className="success" role="status">
@@ -88,14 +118,51 @@ export default function UploadPage() {
           <input name="entry_date" type="date" defaultValue={localDate()} required />
         </label>
         <label>
-          Throw style
-          <select name="throw_style" defaultValue="standing" required>
-            <option value="standing">Standing throw</option>
-            <option value="half_glide">Half glide</option>
-            <option value="half_spin">Half spin</option>
-            <option value="rotational">Rotational</option>
-            <option value="other">Other</option>
+          Technique / approach
+          <select
+            name="throw_style"
+            value={selectedProtocol}
+            onChange={(event) => {
+              const nextProtocol = techniques?.find(({ id }) => id === event.target.value)
+              setSelectedProtocol(event.target.value)
+              if (
+                selectedContext !== 'unknown' &&
+                nextProtocol &&
+                !nextProtocol.supported_contexts.includes(selectedContext)
+              ) {
+                setSelectedContext('unknown')
+              }
+            }}
+            required
+          >
+            {(techniques ?? []).map((protocol) => (
+              <option key={protocol.id} value={protocol.id}>
+                {FAMILY_LABELS[protocol.family] ?? protocol.family} — {protocol.display_label}
+              </option>
+            ))}
           </select>
+        </label>
+        <label>
+          Attempt context
+          <select
+            name="attempt_context"
+            value={selectedContext}
+            onChange={(event) =>
+              setSelectedContext(event.target.value as AttemptContextChoice)
+            }
+            required
+          >
+            <option value="unknown">Unknown / not recorded</option>
+            {selectedTechnique?.supported_contexts.includes('competition') && (
+              <option value="competition">Competition</option>
+            )}
+            {selectedTechnique?.supported_contexts.includes('training') && (
+              <option value="training">Training</option>
+            )}
+          </select>
+          <span className="field-help">
+            This is recorded as selected, not inferred from the technique or video.
+          </span>
         </label>
         <label>
           Throwing hand
@@ -129,7 +196,13 @@ export default function UploadPage() {
           />
           <span className="field-help">MP4, MOV, M4V, AVI, MKV or WebM. Maximum size is set by the server.</span>
         </label>
-        <button className="primary" type="submit" disabled={busy || !user || Boolean(athletesError)}>
+        <button
+          className="primary"
+          type="submit"
+          disabled={
+            busy || !user || !techniques || Boolean(athletesError) || Boolean(techniquesError)
+          }
+        >
           {busy ? 'Validating and uploading…' : 'Upload for coach review'}
         </button>
       </form>

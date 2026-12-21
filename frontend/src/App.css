@@ -41,6 +41,50 @@
 .tile-teal   { background: #0d9488; }
 .tile-pink   { background: #db2777; }
 
+.pipeline-tracker { margin-top: 1.5rem; }
+.pipeline-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.pipeline-heading h2 { margin: 0; }
+.pipeline-heading p { margin: 0.3rem 0 0; }
+.pipeline-progress {
+  width: min(260px, 35%);
+  height: 14px;
+  accent-color: #16a34a;
+}
+.pipeline-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.85rem;
+  margin-top: 1.25rem;
+}
+.pipeline-stage {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #cbd5e1;
+  border-top: 4px solid #d97706;
+  border-radius: 12px;
+  background: #fff;
+}
+.pipeline-stage-complete { border-top-color: #16a34a; }
+.pipeline-stage-name {
+  color: #64748b;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pipeline-stage h3 { margin: 0; font-size: 0.98rem; }
+.pipeline-percent { font-size: 1.8rem; }
+.pipeline-stage progress { width: 100%; height: 10px; accent-color: #d97706; }
+.pipeline-stage-complete progress { accent-color: #16a34a; }
+
 .error { color: #dc2626; font-weight: 600; }
 
 .layout { display: flex; min-height: 100vh; }
@@ -390,6 +434,13 @@
 }
 .dark-theme .progress-next { background: #0f172a; color: #e2e8f0; }
 .dark-theme .progress-id { color: #94a3b8; }
+.dark-theme .pipeline-tracker { background: #1e293b; }
+.dark-theme .pipeline-stage { border-color: #475569; border-top-color: #fbbf24; background: #0f172a; }
+.dark-theme .pipeline-stage-complete { border-top-color: #4ade80; }
+.dark-theme .pipeline-stage-name { color: #94a3b8; }
+.dark-theme .pipeline-progress { accent-color: #4ade80; }
+.dark-theme .pipeline-stage progress { accent-color: #fbbf24; }
+.dark-theme .pipeline-stage-complete progress { accent-color: #4ade80; }
 .dark-theme .frame-inspector { border-color: #475569; }
 .dark-theme .frame-inspector,
 .dark-theme .review-controls-column { border-color: #475569; background: #1e293b; }

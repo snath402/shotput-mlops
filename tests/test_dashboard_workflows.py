@@ -65,7 +65,11 @@ class DashboardWorkflowTests(unittest.TestCase):
         capture.get.return_value = frame_count
         return capture
 
-    def upload(self, throw_style: str = "standing") -> dict[str, object]:
+    def upload(
+        self,
+        throw_style: str = "standing",
+        attempt_context: str = "unknown",
+    ) -> dict[str, object]:
         self.login("athlete1")
         with patch(
             "shotput_mlops.progress_api.cv2.VideoCapture",
@@ -76,6 +80,7 @@ class DashboardWorkflowTests(unittest.TestCase):
                 data={
                     "entry_date": "2026-12-17",
                     "throw_style": throw_style,
+                    "attempt_context": attempt_context,
                     "throwing_hand": "right",
                     "camera_view": "side",
                     "notes": "Test notes",
@@ -98,11 +103,59 @@ class DashboardWorkflowTests(unittest.TestCase):
         self.assertEqual(config["camera_view_source"], "visual_estimate")
         self.assertIsNone(config["release_frame"])
         self.assertEqual(config["protocol"], "standing_power_position")
+        self.assertEqual(
+            config["technique_selection"]["protocol"]["id"],
+            "standing_power_position",
+        )
+        self.assertIsNone(config["attempt_context"])
+        self.assertEqual(
+            config["competition_profile"]["sport_class"]["status"],
+            "unknown",
+        )
 
         self.login("coach")
         queue = self.client.get("/api/review-queue")
         self.assertEqual(queue.status_code, 200)
         self.assertEqual(queue.json()[0]["entry_id"], uploaded["entry_id"])
+        self.assertEqual(queue.json()[0]["technique_label"], "Power Position")
+
+    def test_technique_endpoint_and_upload_store_explicit_context(self) -> None:
+        self.login("athlete1")
+        techniques = self.client.get("/api/techniques")
+        self.assertEqual(techniques.status_code, 200)
+        protocol = next(
+            item for item in techniques.json() if item["id"] == "full_glide"
+        )
+        self.assertEqual(protocol["supported_contexts"], ["competition", "training"])
+
+        uploaded = self.upload("full_glide", "training")
+        entry = self.app.state.workflows.get_entry(str(uploaded["entry_id"]))
+        assert entry is not None
+        config_path = self.root / entry["config_relpath"]
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertEqual(config["technique_selection"]["protocol"]["id"], "full_glide")
+        self.assertEqual(config["technique_selection"]["context"], "training")
+        self.assertEqual(config["attempt_context"], "training")
+
+    def test_upload_rejects_context_unsupported_by_selected_technique(self) -> None:
+        self.login("athlete1")
+        with patch(
+            "shotput_mlops.progress_api.cv2.VideoCapture",
+            return_value=self.video_capture_mock(),
+        ):
+            response = self.client.post(
+                "/api/uploads",
+                data={
+                    "entry_date": "2026-12-17",
+                    "throw_style": "half_glide",
+                    "attempt_context": "competition",
+                    "throwing_hand": "right",
+                    "camera_view": "side",
+                },
+                files={"file": ("private-name.mp4", b"video-data", "video/mp4")},
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("does not support the competition context", response.json()["detail"])
 
     def test_coach_review_gates_release_frame_and_pipeline_start(self) -> None:
         uploaded = self.upload()

@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -23,6 +24,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from shotput_mlops.auth import AuthStore, User
+from shotput_mlops.competition_profile import CompetitionProfile
+from shotput_mlops.techniques import TECHNIQUE_PROTOCOLS, select_protocol
 from shotput_mlops.workflow_store import WorkflowStore
 from shotput_mlops.rule_review import contract_payload
 
@@ -71,12 +74,15 @@ SEPARATION_FIELD = "shoulder_pelvis_separation_signed_deg"
 SEPARATION_ABS_FIELD = "shoulder_pelvis_separation_abs_deg"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 THROW_STYLE_TECHNIQUES = {
-    "standing": "standing_power_position",
-    "half_glide": "half_glide",
-    "half_spin": "half_spin",
-    "rotational": "rotational",
-    "other": "other",
+    protocol.id: protocol.id
+    for protocol in TECHNIQUE_PROTOCOLS
 }
+THROW_STYLE_TECHNIQUES.update({
+    "standing": "standing_power_position",
+    "half_spin": "unknown_unconfirmed",
+    "rotational": "unknown_unconfirmed",
+    "other": "unknown_unconfirmed",
+})
 
 
 def measurement_capabilities(
@@ -1179,12 +1185,27 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             )
         return sorted(athlete_ids)
 
+    @app.get("/api/techniques")
+    def get_techniques(request: Request) -> list[dict[str, Any]]:
+        current_user(request)
+        return [
+            {
+                "id": protocol.id,
+                "family": protocol.family,
+                "display_label": protocol.display_label,
+                "supported_contexts": list(protocol.supported_contexts),
+                "default_context_hint": protocol.default_context_hint,
+            }
+            for protocol in TECHNIQUE_PROTOCOLS
+        ]
+
     @app.post("/api/uploads", status_code=201)
     async def upload_attempt(
         request: Request,
         file: UploadFile = File(...),
         entry_date: date = Form(...),
         throw_style: str = Form(...),
+        attempt_context: str = Form("unknown"),
         throwing_hand: str = Form(...),
         camera_view: str = Form(...),
         notes: str = Form(""),
@@ -1206,6 +1227,18 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail="Invalid athlete_id")
         if throw_style not in THROW_STYLE_TECHNIQUES:
             raise HTTPException(status_code=422, detail="Invalid throw_style")
+        if attempt_context not in {"competition", "training", "unknown"}:
+            raise HTTPException(
+                status_code=422,
+                detail="attempt_context must be competition, training, or unknown",
+            )
+        try:
+            selection = select_protocol(
+                THROW_STYLE_TECHNIQUES[throw_style],
+                None if attempt_context == "unknown" else attempt_context,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         if throwing_hand not in {"left", "right"}:
             raise HTTPException(status_code=422, detail="throwing_hand must be left or right")
         if camera_view not in CAMERA_VIEWS:
@@ -1230,7 +1263,12 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         entry_id = uuid.uuid4().hex
         attempt_id = f"attempt_{uuid.uuid4().hex[:12]}"
         session_id = f"session_{entry_date:%Y%m%d}_{uuid.uuid4().hex[:8]}"
-        technique = THROW_STYLE_TECHNIQUES[throw_style]
+        technique = selection.protocol.id
+        stored_throw_style = (
+            "standing"
+            if selection.protocol.id == "standing_power_position"
+            else selection.protocol.id
+        )
         athletes_root = (root / "data" / "athletes").resolve()
         athlete_dir = athletes_root / target_athlete
         athlete_dir.mkdir(parents=True, exist_ok=True)
@@ -1291,11 +1329,16 @@ def create_app(project_root: Path | None = None) -> FastAPI:
                 "athlete_id": target_athlete,
                 "session_id": session_id,
                 "attempt_id": attempt_id,
-                "throw_style": throw_style,
+                "throw_style": stored_throw_style,
+                "selected_throw_style_input": throw_style,
+                "technique_selection": asdict(selection),
+                "attempt_context": selection.context,
+                "competition_profile": CompetitionProfile().to_dict(),
                 "camera_view": camera_view,
                 "camera_view_source": camera_source,
                 "protocol": (
-                    "standing_power_position" if throw_style == "standing" else None
+                    "standing_power_position"
+                    if selection.protocol.id == "standing_power_position" else None
                 ),
                 "video_path": video_path.relative_to(root).as_posix(),
                 "throwing_hand": throwing_hand,
@@ -1314,7 +1357,7 @@ def create_app(project_root: Path | None = None) -> FastAPI:
                 "technique": technique,
                 "attempt_id": attempt_id,
                 "entry_date": entry_date.isoformat(),
-                "throw_style": throw_style,
+                "throw_style": stored_throw_style,
                 "throwing_hand": throwing_hand,
                 "camera_view": camera_view,
                 "camera_view_source": camera_source,
@@ -1341,7 +1384,9 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             "technique": technique,
             "attempt_id": attempt_id,
             "entry_date": entry_date.isoformat(),
-            "throw_style": throw_style,
+            "throw_style": stored_throw_style,
+            "technique_protocol_id": selection.protocol.id,
+            "attempt_context": selection.context,
             "status": "awaiting_review",
             "frame_count": frame_count,
         }
@@ -1349,7 +1394,18 @@ def create_app(project_root: Path | None = None) -> FastAPI:
     @app.get("/api/review-queue")
     def get_review_queue(request: Request) -> list[dict[str, Any]]:
         require_coach(request)
-        return workflows.list_review_queue()
+        entries = workflows.list_review_queue()
+        for entry in entries:
+            config = json.loads(
+                entry_file(entry, "config_relpath").read_text(encoding="utf-8")
+            )
+            selection = config.get("technique_selection", {})
+            protocol = selection.get("protocol", {})
+            entry["technique_protocol_id"] = protocol.get("id")
+            entry["technique_label"] = protocol.get("display_label")
+            entry["attempt_context"] = config.get("attempt_context")
+            entry["competition_profile"] = config.get("competition_profile")
+        return entries
 
     @app.get("/api/uploads/{entry_id}/frame")
     def get_upload_frame(

@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "competition_profile.schema.json",
+  "title": "Competition profile metadata",
+  "description": "Explicit, provenance-bearing context for competition rule checks. Missing values are not inferred.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "governing_body": { "type": ["string", "null"], "minLength": 1 },
+    "rule_edition": { "type": ["string", "null"], "minLength": 1 },
+    "rules_effective_date": { "type": ["string", "null"], "format": "date" },
+    "event": { "type": ["string", "null"], "minLength": 1 },
+    "age_group": { "type": ["string", "null"], "minLength": 1 },
+    "category": { "type": ["string", "null"], "minLength": 1 },
+    "sport_class": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["confirmed", "not_applicable", "unknown"] },
+        "value": { "type": ["string", "null"], "minLength": 1 },
+        "source_reference": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_by": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_at": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["status", "value", "source_reference", "confirmed_by", "confirmed_at"],
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "confirmed" } }, "required": ["status"] },
+          "then": {
+            "properties": {
+              "value": { "type": "string", "minLength": 1 },
+              "source_reference": { "type": "string", "minLength": 1 },
+              "confirmed_by": { "type": "string", "minLength": 1 },
+              "confirmed_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "status": { "enum": ["unknown", "not_applicable"] } }, "required": ["status"] },
+          "then": { "properties": { "value": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "not_applicable" } }, "required": ["status"] },
+          "then": {
+            "properties": {
+              "source_reference": { "type": "string", "minLength": 1 },
+              "confirmed_by": { "type": "string", "minLength": 1 },
+              "confirmed_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      ]
+    },
+    "actual_implement_mass_kg": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+    "mass_measurement_reference": { "type": ["string", "null"], "minLength": 1 },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["confirmed", "unconfirmed", "unknown"] },
+        "source_type": { "type": ["string", "null"], "minLength": 1 },
+        "source_reference": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_by": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_at": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["status", "source_type", "source_reference", "confirmed_by", "confirmed_at"],
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "confirmed" } }, "required": ["status"] },
+          "then": {
+            "properties": {
+              "source_type": { "type": "string", "minLength": 1 },
+              "source_reference": { "type": "string", "minLength": 1 },
+              "confirmed_by": { "type": "string", "minLength": 1 },
+              "confirmed_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      ]
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exception_id": { "type": "string", "minLength": 1 },
+          "source_reference": { "type": "string", "minLength": 1 },
+          "confirmed_by": { "type": "string", "minLength": 1 },
+          "confirmed_at": { "type": "string", "format": "date-time" }
+        },
+        "required": ["exception_id", "source_reference", "confirmed_by", "confirmed_at"]
+      },
+      "uniqueItems": true
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "actual_implement_mass_kg": { "type": "number" } }, "required": ["actual_implement_mass_kg"] },
+      "then": {
+        "properties": {
+          "mass_measurement_reference": { "type": "string", "minLength": 1 }
+        },
+        "required": ["mass_measurement_reference"]
+      }
+    }
+  ]
+}

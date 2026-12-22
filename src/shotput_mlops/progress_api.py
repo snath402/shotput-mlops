@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -473,6 +474,235 @@ class ProjectProgress:
             "frame_count": frame_count,
             "events": events,
             "reliability": reliability,
+        }
+
+    def attempt_advanced_outputs(
+        self, athlete_id: str, session_id: str, technique: str, attempt_id: str,
+    ) -> dict[str, Any]:
+        attempt = next(
+            (
+                item for item in self.attempts()
+                if item["athlete_id"] == athlete_id
+                and item["session_id"] == session_id
+                and item["technique"] == technique
+                and item["attempt_id"] == attempt_id
+            ),
+            None,
+        )
+        if attempt is None:
+            raise HTTPException(status_code=404, detail="Attempt not found")
+
+        stem = attempt["artifact_stem"]
+        attempt_root = (
+            self.root / "data" / "athletes" / athlete_id / session_id / technique
+        )
+        project_root = self.root.resolve()
+        resolved_attempt = attempt_root.resolve()
+        processed = (resolved_attempt / "processed").resolve()
+        kinds = {
+            "release_parameters": {
+                "filename": f"{stem}_release_parameters.json",
+                "fields": (
+                    "speed_m_s", "elevation_angle_deg",
+                    "horizontal_direction_deg",
+                ),
+            },
+            "angular_momentum": {
+                "filename": f"{stem}_angular_momentum.json",
+                "fields": (),
+            },
+        }
+        def unavailable(reason: str) -> dict[str, Any]:
+            return {
+                "availability_status": "unavailable",
+                "quality_status": "unavailable",
+                "reason": reason,
+                "values": None,
+            }
+
+        def insufficient(reason: str) -> dict[str, Any]:
+            return {
+                "availability_status": "available",
+                "quality_status": "insufficient_evidence",
+                "reason": reason,
+                "values": None,
+            }
+
+        try:
+            processed.relative_to(resolved_attempt)
+            resolved_attempt.relative_to(project_root)
+        except ValueError:
+            reason = (
+                "Attempt artifacts resolve outside the project or attempt; "
+                "no files were read."
+            )
+            return {
+                "attempt_id": attempt_id,
+                "release_parameters": unavailable(reason),
+                "angular_momentum": unavailable(reason),
+            }
+
+        manifest_path, manifest = self._manifest_for(processed, stem)
+        outputs = manifest.get("outputs") if manifest_path else None
+        results: dict[str, Any] = {}
+        for kind, details in kinds.items():
+            filename = details["filename"]
+            if not isinstance(outputs, list):
+                results[kind] = unavailable(
+                    "No manifest-listed output inventory is available; "
+                    f"{filename} was not read."
+                )
+                continue
+            listed = [
+                output for output in outputs
+                if isinstance(output, str)
+                and Path(output.replace("\\", "/")).name == filename
+            ]
+            if not listed:
+                results[kind] = unavailable(
+                    f"No manifest-listed {kind.replace('_', ' ')} output "
+                    f"({filename}) is present for this attempt."
+                )
+                continue
+            if len(listed) != 1:
+                results[kind] = insufficient(
+                    "The manifest lists multiple candidate outputs; no value "
+                    "was selected."
+                )
+                continue
+
+            candidate = (self.root / listed[0]).resolve()
+            try:
+                candidate.relative_to(processed)
+            except ValueError:
+                results[kind] = insufficient(
+                    "The manifest-listed output is outside this attempt's "
+                    "processed directory."
+                )
+                continue
+            if not candidate.is_file():
+                results[kind] = unavailable(
+                    "The manifest-listed output file is not present."
+                )
+                continue
+            try:
+                record = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                results[kind] = insufficient(
+                    "The manifest-listed output is not readable JSON."
+                )
+                continue
+            if not isinstance(record, dict):
+                results[kind] = insufficient(
+                    "The manifest-listed output does not contain a JSON object."
+                )
+                continue
+            if record.get("status") == "insufficient_evidence":
+                results[kind] = insufficient(
+                    "The estimator marked this output insufficient; numeric "
+                    "values are suppressed."
+                )
+                continue
+            if (
+                type(record.get("schema_version")) is not int
+                or record["schema_version"] != 1
+                or record.get("status") != "estimate"
+                or record.get("attempt_id") != attempt_id
+            ):
+                results[kind] = insufficient(
+                    "Output status or attempt identity does not match the "
+                    "validated estimate contract."
+                )
+                continue
+            uncertainty = record.get("uncertainty")
+            uncertainty_status = (
+                uncertainty.get("status")
+                if isinstance(uncertainty, dict) else None
+            )
+            if uncertainty_status == "insufficient_evidence":
+                results[kind] = insufficient(
+                    "Output uncertainty evidence is insufficient; numeric "
+                    "values are suppressed."
+                )
+                continue
+            if uncertainty_status not in {"not_quantified", "quantified"}:
+                results[kind] = insufficient(
+                    "Output uncertainty status is missing or not recognized."
+                )
+                continue
+
+            if kind == "release_parameters":
+                values: dict[str, float] = {}
+                valid = True
+                for field in details["fields"]:
+                    value = record.get(field)
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not math.isfinite(float(value))
+                    ):
+                        valid = False
+                        break
+                    values[field] = float(value)
+                if not valid:
+                    results[kind] = insufficient(
+                        "The release-parameter output is missing finite "
+                        "estimate values."
+                    )
+                    continue
+                results[kind] = {
+                    "availability_status": "available",
+                    "quality_status": "estimate",
+                    "reason": (
+                        "Uncertainty has not been quantified."
+                        if uncertainty_status == "not_quantified" else
+                        "Uncertainty is quantified."
+                    ),
+                    "uncertainty_status": uncertainty_status or "unavailable",
+                    "values": values,
+                }
+                continue
+
+            components = record.get("components")
+            total = components.get("total") if isinstance(components, dict) else None
+            if (
+                record.get("units") != "kg*m^2/s"
+                or not isinstance(total, list)
+                or len(total) != 3
+                or any(
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    for value in total
+                )
+            ):
+                results[kind] = insufficient(
+                    "The angular-momentum output has no finite aggregate "
+                    "three-component estimate."
+                )
+                continue
+            uncertainty = record.get("uncertainty")
+            uncertainty_status = (
+                uncertainty.get("status")
+                if isinstance(uncertainty, dict) else None
+            )
+            results[kind] = {
+                "availability_status": "available",
+                "quality_status": "estimate",
+                "reason": (
+                    "Uncertainty has not been quantified."
+                    if uncertainty_status == "not_quantified" else
+                    "Uncertainty is quantified."
+                ),
+                "uncertainty_status": uncertainty_status or "unavailable",
+                "units": "kg*m^2/s",
+                "values": {"total": [float(value) for value in total]},
+            }
+
+        return {
+            "attempt_id": attempt_id,
+            "release_parameters": results["release_parameters"],
+            "angular_momentum": results["angular_momentum"],
         }
 
     def attempt_review(
@@ -1833,6 +2063,19 @@ def create_app(project_root: Path | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         require_attempt_scope(request, athlete_id)
         return progress.attempt_insights(
+            athlete_id, session_id, technique, attempt_id
+        )
+
+    @app.get(
+        "/api/attempts/{athlete_id}/{session_id}/{technique}/{attempt_id}"
+        "/advanced-outputs"
+    )
+    def get_attempt_advanced_outputs(
+        request: Request, athlete_id: str, session_id: str, technique: str,
+        attempt_id: str,
+    ) -> dict[str, Any]:
+        require_attempt_scope(request, athlete_id)
+        return progress.attempt_advanced_outputs(
             athlete_id, session_id, technique, attempt_id
         )
 

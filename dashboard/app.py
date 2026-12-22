@@ -299,6 +299,11 @@ if attempts:
     except requests.RequestException as exc:
         st.error(f"Could not load phase and reliability insights: {exc}")
         insights = None
+    try:
+        advanced_outputs = api_get(f"{attempt_url}/advanced-outputs")
+    except requests.RequestException as exc:
+        st.error(f"Could not load release and angular-momentum outputs: {exc}")
+        advanced_outputs = None
 
     st.subheader("Phase timeline & pose reliability")
     if insights is None:
@@ -384,6 +389,44 @@ if attempts:
                 use_container_width=True,
                 hide_index=True,
             )
+
+    st.subheader("Release parameters & angular momentum")
+    if advanced_outputs is None:
+        st.info("Release-parameter and angular-momentum outputs are unavailable.")
+    else:
+        for key, label in (
+            ("release_parameters", "3D release parameters"),
+            ("angular_momentum", "Whole-body angular momentum"),
+        ):
+            result = advanced_outputs[key]
+            st.markdown(f"#### {label}")
+            if result["quality_status"] == "estimate":
+                values = result["values"]
+                if key == "release_parameters":
+                    columns = st.columns(3)
+                    columns[0].metric("Speed", f'{values["speed_m_s"]:.2f} m/s')
+                    columns[1].metric(
+                        "Elevation", f'{values["elevation_angle_deg"]:.1f}°'
+                    )
+                    columns[2].metric(
+                        "Direction", f'{values["horizontal_direction_deg"]:.1f}°'
+                    )
+                else:
+                    total = values["total"]
+                    columns = st.columns(3)
+                    for column, axis, value in zip(columns, ("X", "Y", "Z"), total):
+                        column.metric(
+                            f"Total {axis}",
+                            f'{value:.3f} {result["units"]}',
+                        )
+                st.warning(
+                    "Estimate only; not a qualified measurement. "
+                    f'Uncertainty: {result["uncertainty_status"]}. {result["reason"]}'
+                )
+            elif result["quality_status"] == "insufficient_evidence":
+                st.warning(f'Insufficient evidence: {result["reason"]}')
+            else:
+                st.info(f'Unavailable: {result["reason"]}')
 
     excluded_signals = (
         set(review.get("excluded_signals", {})) if review is not None else set()

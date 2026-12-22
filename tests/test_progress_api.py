@@ -5,10 +5,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from shotput_mlops.progress_api import create_app
+from shotput_mlops.progress_api import ProjectProgress, create_app
 
 
 class ProgressApiTests(unittest.TestCase):
@@ -658,6 +659,194 @@ class ProgressApiTests(unittest.TestCase):
                 "/api/attempts/athlete_001/session_001/standing_power_position"
                 "/throw_001/insights"
             )
+
+    def test_advanced_outputs_require_manifest_listing_and_hide_raw_fields(self) -> None:
+        base = (
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/advanced-outputs"
+        )
+        release_path = self.processed / "throw_001_release_parameters.json"
+        momentum_path = self.processed / "throw_001_angular_momentum.json"
+        release_path.write_text(json.dumps({
+            "schema_version": 1,
+            "status": "estimate",
+            "attempt_id": "throw_001",
+            "release_frame": 407,
+            "coordinate_frame": "world_m",
+            "speed_m_s": 12.3,
+            "elevation_angle_deg": 38.0,
+            "horizontal_direction_deg": -4.0,
+            "release_position_m": [1.0, 2.0, 3.0],
+            "velocity_m_s": [4.0, 5.0, 6.0],
+            "uncertainty": {
+                "status": "not_quantified",
+                "reason": "Calibration uncertainty has not been propagated.",
+            },
+        }), encoding="utf-8")
+        momentum_path.write_text(json.dumps({
+            "schema_version": 1,
+            "status": "estimate",
+            "attempt_id": "throw_001",
+            "coordinate_frame": "world_m",
+            "units": "kg*m^2/s",
+            "components": {
+                "segment_rotational": [1.0, 2.0, 3.0],
+                "centre_of_mass_translational": [4.0, 5.0, 6.0],
+                "total": [5.0, 7.0, 9.0],
+            },
+            "segments": [{"segment_id": "private-detail"}],
+            "uncertainty": {
+                "status": "not_quantified",
+                "reason": "Uncertainty has not been propagated.",
+            },
+        }), encoding="utf-8")
+
+        unavailable = self.client.get(base).json()
+        self.assertEqual(
+            unavailable["release_parameters"]["availability_status"],
+            "unavailable",
+        )
+        self.assertIn(
+            "No manifest-listed",
+            unavailable["release_parameters"]["reason"],
+        )
+
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["outputs"] = [
+            release_path.relative_to(self.root).as_posix(),
+            momentum_path.relative_to(self.root).as_posix(),
+        ]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        response = self.client.get(base)
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["release_parameters"]["quality_status"], "estimate")
+        self.assertEqual(
+            result["release_parameters"]["values"]["speed_m_s"], 12.3
+        )
+        self.assertEqual(
+            result["release_parameters"]["uncertainty_status"], "not_quantified"
+        )
+        self.assertEqual(
+            result["angular_momentum"]["values"]["total"], [5.0, 7.0, 9.0]
+        )
+        self.assertNotIn("release_position_m", response.text)
+        self.assertNotIn("velocity_m_s", response.text)
+        self.assertNotIn("private-detail", response.text)
+        self.assertNotIn(str(self.processed), response.text)
+
+    def test_advanced_output_quality_and_auth_states(self) -> None:
+        base = (
+            "/api/attempts/athlete_001/session_001/standing_power_position"
+            "/throw_001/advanced-outputs"
+        )
+        anonymous = TestClient(self.client.app)
+        try:
+            self.assertEqual(anonymous.get(base).status_code, 401)
+            login = anonymous.post(
+                "/api/auth/login",
+                json={"username": "athlete002", "password": "test-password"},
+            )
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(anonymous.get(base).status_code, 403)
+        finally:
+            anonymous.close()
+
+        release_path = self.processed / "throw_001_release_parameters.json"
+        release_path.write_text(json.dumps({
+            "schema_version": 1,
+            "status": "insufficient_evidence",
+            "reason": "Validated calibration is required.",
+        }), encoding="utf-8")
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["outputs"] = [
+            release_path.relative_to(self.root).as_posix(),
+        ]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        result = self.client.get(base).json()
+        release = result["release_parameters"]
+        self.assertEqual(release["quality_status"], "insufficient_evidence")
+        self.assertIsNone(release["values"])
+        self.assertIn("insufficient", release["reason"])
+        self.assertEqual(
+            result["angular_momentum"]["availability_status"], "unavailable"
+        )
+
+        release_path.write_text(json.dumps({
+            "schema_version": 1,
+            "status": "estimate",
+            "attempt_id": "throw_001",
+            "speed_m_s": 12.3,
+            "elevation_angle_deg": 38.0,
+            "horizontal_direction_deg": -4.0,
+            "uncertainty": {
+                "status": "insufficient_evidence",
+                "reason": "Calibration uncertainty is invalid.",
+            },
+        }), encoding="utf-8")
+        result = self.client.get(base).json()["release_parameters"]
+        self.assertEqual(result["quality_status"], "insufficient_evidence")
+        self.assertIsNone(result["values"])
+        self.assertIn("uncertainty", result["reason"])
+
+    def test_advanced_outputs_reject_processed_directory_outside_attempt(self) -> None:
+        progress = ProjectProgress(self.root)
+        attempt = {
+            "athlete_id": "athlete_001",
+            "session_id": "session_001",
+            "technique": "standing_power_position",
+            "attempt_id": "throw_001",
+            "artifact_stem": "throw_001",
+        }
+        original_resolve = Path.resolve
+        with tempfile.TemporaryDirectory() as external_directory:
+            external = Path(external_directory)
+            listed_output = self.processed / "throw_001_release_parameters.json"
+            (external / listed_output.name).write_text(json.dumps({
+                "schema_version": 1,
+                "status": "estimate",
+                "attempt_id": "throw_001",
+                "speed_m_s": 12.3,
+                "elevation_angle_deg": 38.0,
+                "horizontal_direction_deg": -4.0,
+                "uncertainty": {"status": "not_quantified"},
+            }), encoding="utf-8")
+            (external / "throw_001_pipeline_manifest.json").write_text(
+                json.dumps({
+                    "attempt_id": "throw_001",
+                    "outputs": [listed_output.relative_to(self.root).as_posix()],
+                }),
+                encoding="utf-8",
+            )
+
+            def resolve_path(path: Path, *args, **kwargs) -> Path:
+                if path == self.processed:
+                    return external
+                return original_resolve(path, *args, **kwargs)
+
+            with patch.object(progress, "attempts", return_value=[attempt]):
+                with patch.object(
+                    Path,
+                    "resolve",
+                    autospec=True,
+                    side_effect=resolve_path,
+                ):
+                    result = progress.attempt_advanced_outputs(
+                        "athlete_001",
+                        "session_001",
+                        "standing_power_position",
+                        "throw_001",
+                    )
+
+        self.assertEqual(
+            result["release_parameters"]["availability_status"],
+            "unavailable",
+        )
+        self.assertIsNone(result["release_parameters"]["values"])
+        self.assertIn("outside the project or attempt", result["release_parameters"]["reason"])
 
     def test_athlete_cannot_view_another_athletes_attempt(self) -> None:
         login = self.client.post(

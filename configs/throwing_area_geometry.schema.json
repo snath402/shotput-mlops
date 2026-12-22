@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "throwing_area_geometry.schema.json",
+  "title": "Local throwing-area geometry",
+  "description": "Recording-specific, explicitly calibrated world geometry. Image coordinates are never world coordinates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "recording_id",
+    "geometry_status",
+    "world_frame",
+    "circle_boundary",
+    "stopboard_regions",
+    "transverse_line",
+    "sector_boundaries",
+    "calibration",
+    "provenance",
+    "uncertainty"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "recording_id": { "type": "string", "minLength": 1 },
+    "geometry_status": { "enum": ["confirmed", "uncertain", "missing"] },
+    "world_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coordinate_frame_id", "origin_description", "units", "handedness", "x_axis_description", "y_axis_description", "z_axis_description"],
+      "properties": {
+        "coordinate_frame_id": { "type": "string", "minLength": 1 },
+        "origin_description": { "type": "string", "minLength": 1 },
+        "units": { "const": "m" },
+        "handedness": { "const": "right_handed" },
+        "x_axis_description": { "type": "string", "minLength": 1 },
+        "y_axis_description": { "type": "string", "minLength": 1 },
+        "z_axis_description": { "type": "string", "minLength": 1 }
+      }
+    },
+    "circle_boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "center_xy_m", "radius_m"],
+      "properties": {
+        "status": { "$ref": "#/$defs/geometry_state" },
+        "center_xy_m": { "oneOf": [{ "$ref": "#/$defs/point" }, { "type": "null" }] },
+        "radius_m": { "type": ["number", "null"], "exclusiveMinimum": 0 }
+      },
+      "allOf": [{ "$ref": "#/$defs/confirmed_geometry" }]
+    },
+    "stopboard_regions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["regions"],
+      "properties": {
+        "regions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/stopboard_region" },
+          "minItems": 3,
+          "maxItems": 3,
+          "allOf": [
+            {
+              "contains": { "properties": { "region_id": { "const": "inner_face" } }, "required": ["region_id"] },
+              "minContains": 1,
+              "maxContains": 1
+            },
+            {
+              "contains": { "properties": { "region_id": { "const": "top_surface" } }, "required": ["region_id"] },
+              "minContains": 1,
+              "maxContains": 1
+            },
+            {
+              "contains": { "properties": { "region_id": { "const": "outer_face" } }, "required": ["region_id"] },
+              "minContains": 1,
+              "maxContains": 1
+            }
+          ]
+        }
+      }
+    },
+    "transverse_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "endpoints_xy_m"],
+      "properties": {
+        "status": { "$ref": "#/$defs/geometry_state" },
+        "endpoints_xy_m": {
+          "oneOf": [
+            { "type": "array", "prefixItems": [{ "$ref": "#/$defs/point" }, { "$ref": "#/$defs/point" }], "minItems": 2, "maxItems": 2 },
+            { "type": "null" }
+          ]
+        }
+      },
+      "allOf": [{ "$ref": "#/$defs/confirmed_geometry" }]
+    },
+    "sector_boundaries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "rays"],
+      "properties": {
+        "status": { "$ref": "#/$defs/geometry_state" },
+        "rays": {
+          "oneOf": [
+            {
+              "type": "array",
+              "prefixItems": [{ "$ref": "#/$defs/ray" }, { "$ref": "#/$defs/ray" }],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "allOf": [{ "$ref": "#/$defs/confirmed_geometry" }]
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "method", "reference", "calibrated_at"],
+      "properties": {
+        "status": { "enum": ["validated", "unvalidated", "failed", "missing"] },
+        "method": { "type": ["string", "null"], "minLength": 1 },
+        "reference": { "type": ["string", "null"], "minLength": 1 },
+        "calibrated_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "source_type", "source_reference", "confirmed_by", "confirmed_at"],
+      "properties": {
+        "status": { "enum": ["confirmed", "unconfirmed", "unknown"] },
+        "source_type": { "type": ["string", "null"], "minLength": 1 },
+        "source_reference": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_by": { "type": ["string", "null"], "minLength": 1 },
+        "confirmed_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "uncertainty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["boundary_position_m", "calibration_m"],
+      "properties": {
+        "boundary_position_m": { "type": ["number", "null"], "minimum": 0 },
+        "calibration_m": { "type": ["number", "null"], "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Two-dimensional world-frame point in meters."
+    },
+    "point_3d": {
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Three-dimensional world-frame point in meters."
+    },
+    "stopboard_region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region_id", "status", "vertices_xyz_m"],
+      "properties": {
+        "region_id": { "enum": ["inner_face", "top_surface", "outer_face"] },
+        "status": { "$ref": "#/$defs/geometry_state" },
+        "vertices_xyz_m": {
+          "oneOf": [
+            { "type": "array", "items": { "$ref": "#/$defs/point_3d" }, "minItems": 3 },
+            { "type": "null" }
+          ],
+          "description": "Ordered vertices of a planar polygon on the named physical stopboard surface."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "confirmed" } }, "required": ["status"] },
+          "then": { "properties": { "vertices_xyz_m": { "type": "array", "minItems": 3 } } },
+          "else": { "properties": { "vertices_xyz_m": { "type": "null" } } }
+        }
+      ]
+    },
+    "ray": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_xy_m", "end_xy_m"],
+      "properties": {
+        "start_xy_m": { "$ref": "#/$defs/point" },
+        "end_xy_m": { "$ref": "#/$defs/point" }
+      }
+    },
+    "geometry_state": { "enum": ["confirmed", "uncertain", "missing"] },
+    "confirmed_geometry": {
+      "if": { "properties": { "status": { "const": "confirmed" } }, "required": ["status"] },
+      "then": {
+        "properties": {
+          "center_xy_m": { "$ref": "#/$defs/point" },
+          "radius_m": { "type": "number", "exclusiveMinimum": 0 },
+          "endpoints_xy_m": { "type": "array", "minItems": 2, "maxItems": 2 },
+          "rays": { "type": "array", "minItems": 2, "maxItems": 2 }
+        }
+      },
+      "else": {
+        "properties": {
+          "center_xy_m": { "type": "null" },
+          "radius_m": { "type": "null" },
+          "endpoints_xy_m": { "type": "null" },
+          "rays": { "type": "null" }
+        }
+      }
+    }
+  }
+}

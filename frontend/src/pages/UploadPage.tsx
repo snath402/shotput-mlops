@@ -28,6 +28,8 @@ type TechniqueProtocol = {
 
 type AttemptContextChoice = 'competition' | 'training' | 'unknown'
 
+const NEW_ATHLETE_OPTION = '__new_athlete__'
+
 const FAMILY_LABELS: Record<string, string> = {
   stationary: 'Stationary',
   step_shuffle: 'Step / shuffle',
@@ -51,6 +53,9 @@ export default function UploadPage() {
   const [result, setResult] = useState<UploadResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [selectedAthlete, setSelectedAthlete] = useState('')
+  const [newAthleteId, setNewAthleteId] = useState('')
+  const [createdAthletes, setCreatedAthletes] = useState<string[]>([])
   const [selectedProtocol, setSelectedProtocol] = useState('standing_power_position')
   const [selectedContext, setSelectedContext] =
     useState<AttemptContextChoice>('unknown')
@@ -64,6 +69,11 @@ export default function UploadPage() {
     setResult(null)
     try {
       const formData = new FormData(form)
+      const creatingAthlete = selectedAthlete === NEW_ATHLETE_OPTION
+      if (creatingAthlete) {
+        formData.set('athlete_id', String(formData.get('new_athlete_id') ?? '').trim())
+        formData.delete('new_athlete_id')
+      }
       const response = await fetch('/api/uploads', {
         method: 'POST',
         credentials: 'include',
@@ -73,8 +83,16 @@ export default function UploadPage() {
         const body: { detail?: string } = await response.json()
         throw new Error(body.detail ?? `Upload failed (${response.status})`)
       }
-      setResult(await response.json() as UploadResult)
+      const uploaded = await response.json() as UploadResult
+      setResult(uploaded)
+      if (creatingAthlete) {
+        setCreatedAthletes((current) =>
+          current.includes(uploaded.athlete_id) ? current : [...current, uploaded.athlete_id],
+        )
+      }
       form.reset()
+      setSelectedAthlete('')
+      setNewAthleteId('')
       setSelectedProtocol('standing_power_position')
       setSelectedContext('unknown')
     } catch (reason) {
@@ -102,13 +120,41 @@ export default function UploadPage() {
       )}
       <form className="panel workflow-form" onSubmit={submit}>
         {user?.role !== 'athlete' && (
-          <label>
-            Athlete
-            <select name="athlete_id" required defaultValue="">
-              <option value="" disabled>Select athlete</option>
-              {(athletes ?? []).map((athlete) => <option key={athlete}>{athlete}</option>)}
-            </select>
-          </label>
+          <>
+            <label>
+              Athlete
+              <select
+                name="athlete_id"
+                required
+                value={selectedAthlete}
+                onChange={(event) => setSelectedAthlete(event.target.value)}
+              >
+                <option value="" disabled>Select athlete</option>
+                {[...new Set([...(athletes ?? []), ...createdAthletes])].map((athlete) => (
+                  <option key={athlete}>{athlete}</option>
+                ))}
+                <option value={NEW_ATHLETE_OPTION}>Add new athlete…</option>
+              </select>
+            </label>
+            {selectedAthlete === NEW_ATHLETE_OPTION && (
+              <label>
+                New athlete ID
+                <input
+                  name="new_athlete_id"
+                  type="text"
+                  value={newAthleteId}
+                  onChange={(event) => setNewAthleteId(event.target.value)}
+                  pattern="[A-Za-z0-9_-]{1,64}"
+                  maxLength={64}
+                  placeholder="e.g. athlete_007"
+                  required
+                />
+                <span className="field-help">
+                  Use a pseudonymous ID with letters, numbers, underscores, or hyphens.
+                </span>
+              </label>
+            )}
+          </>
         )}
         {user?.role === 'athlete' && (
           <p className="notice">Uploading to your linked athlete account: {user.athlete_id}</p>

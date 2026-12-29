@@ -19,7 +19,7 @@ from shotput_mlops.technique_events import (
 )
 from shotput_mlops.techniques import select_protocol
 
-PIPELINE_VERSION = "1.0"
+PIPELINE_VERSION = "1.1"
 
 # Starter annotation vocabularies only; they are not validated event sequences.
 NON_STANDING_PHASE_LABELS: Mapping[str, tuple[str, ...]] = MappingProxyType({
@@ -347,6 +347,23 @@ def build_technique_review_report(
             "note": "" if coverage is None else coverage.note,
         })
 
+    event_intervals = []
+    for first, second in zip(evidence.events, evidence.events[1:]):
+        item = {
+            "from_event": first.event_name, "to_event": second.event_name,
+            "from_order_index": first.order_index, "to_order_index": second.order_index,
+            "quality_status": "insufficient_evidence", "frame_interval": None,
+            "nominal_seconds_interval": None,
+        }
+        if (first.outcome == second.outcome == "visible"
+                and first.frame_end is not None and second.frame_start is not None
+                and second.frame_start >= first.frame_end):
+            low = second.frame_start - first.frame_end
+            high = second.frame_end - first.frame_start
+            item.update({"quality_status": "qualified", "frame_interval": [low, high],
+                         "nominal_seconds_interval": [low / video_fps, high / video_fps]})
+        event_intervals.append(item)
+
     return {
         "pipeline_version": PIPELINE_VERSION,
         "pipeline_status": "review_only",
@@ -381,6 +398,14 @@ def build_technique_review_report(
             asdict(coverage) for coverage in coverage_by_phase.values()
         ],
         "human_reviewed_events": [asdict(event) for event in evidence.events],
+        "reviewed_timing": {
+            "method": "bounds_between_consecutive_reviewer_marked_event_ranges",
+            "status": "qualified" if any(i["quality_status"] == "qualified" for i in event_intervals)
+                      else "insufficient_evidence",
+            "nominal_fps": video_fps,
+            "limitations": "Timing uses nominal video FPS and reviewer ranges; variable frame timing is not verified. This is not a technique score or automatic event detection.",
+            "intervals": event_intervals,
+        },
         "seated_setup": (
             None if evidence.seated_setup is None else asdict(evidence.seated_setup)
         ),

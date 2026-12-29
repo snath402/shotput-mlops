@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useApi } from '../api'
+import TechniqueReviewForm from './TechniqueReviewForm'
 
 type QueueEntry = {
   entry_id: string
@@ -8,6 +9,7 @@ type QueueEntry = {
   throw_style: string
   technique_protocol_id?: string | null
   technique_label?: string | null
+  technique_family?: string | null
   attempt_context?: 'competition' | 'training' | null
   throwing_hand: string
   camera_view: string
@@ -16,14 +18,25 @@ type QueueEntry = {
   release_frame: number | null
   status: string
   error: string | null
+  review_protocols: Array<{
+    id: string
+    display_label: string
+    supported_contexts: Array<'competition' | 'training'>
+  }>
+  phase_labels: string[]
+  technique_review_available: boolean
 }
 
 function FramePreview({
   entry,
   onUseFrame,
+  heading = 'Check the release frame',
+  useLabel = 'Use frame as release',
 }: {
   entry: QueueEntry
   onUseFrame: (frameIndex: number) => void
+  heading?: string
+  useLabel?: string
 }) {
   const [frameIndex, setFrameIndex] = useState(
     entry.release_frame ?? Math.floor((entry.frame_count - 1) / 2),
@@ -32,9 +45,9 @@ function FramePreview({
   const lastFrame = Math.max(0, entry.frame_count - 1)
 
   return (
-    <section className="frame-inspector" aria-label="Release frame preview">
+    <section className="frame-inspector" aria-label={heading}>
       <header className="frame-inspector-heading">
-        <h3>Check the release frame</h3>
+        <h3>{heading}</h3>
         <span className="muted">Previewing frame {frameIndex} of {lastFrame}</span>
       </header>
       <div className="review-frame-stage">
@@ -84,9 +97,51 @@ function FramePreview({
         type="button"
         onClick={() => onUseFrame(frameIndex)}
       >
-        Use frame {frameIndex} as release
+        {useLabel} {frameIndex}
       </button>
     </section>
+  )
+}
+
+function SourceVideo({ entry }: { entry: QueueEntry }) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [playbackRate, setPlaybackRate] = useState('1')
+
+  function changePlaybackRate(value: string) {
+    setPlaybackRate(value)
+    if (videoRef.current) videoRef.current.playbackRate = Number(value)
+  }
+
+  return (
+    <details className="source-video">
+      <summary>Open source video</summary>
+      <label className="playback-speed-control">
+        Playback speed
+        <select
+          value={playbackRate}
+          onChange={(event) => changePlaybackRate(event.target.value)}
+        >
+          <option value="0.25">0.25× (slow)</option>
+          <option value="0.5">0.5× (slow)</option>
+          <option value="0.75">0.75×</option>
+          <option value="1">1× (normal)</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+        <span className="field-help">Playback only; the uploaded source is unchanged.</span>
+      </label>
+      <video
+        ref={videoRef}
+        className="review-video"
+        controls
+        preload="metadata"
+        src={`/api/log/${entry.entry_id}/video`}
+        onLoadedMetadata={() => {
+          if (videoRef.current) videoRef.current.playbackRate = Number(playbackRate)
+        }}
+      />
+    </details>
   )
 }
 
@@ -95,6 +150,7 @@ export default function ReviewQueuePage() {
   const [busyEntry, setBusyEntry] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [releaseFrames, setReleaseFrames] = useState<Record<string, string>>({})
+  const [annotationFrames, setAnnotationFrames] = useState<Record<string, number>>({})
   const { data: entries, error: loadError } = useApi<QueueEntry[]>(
     `/api/review-queue?refresh=${refreshKey}`,
   )
@@ -157,7 +213,10 @@ export default function ReviewQueuePage() {
       <header className="page-heading">
         <div>
           <h1>Coach review queue</h1>
-          <p className="muted">Confirm camera view and release frame before running analysis.</p>
+          <p className="muted">
+            Confirm standing-throw release frames or annotate human-reviewed evidence for a
+            non-standing review packet.
+          </p>
         </div>
         <button className="chip" type="button" onClick={() => void refresh()}>Refresh</button>
       </header>
@@ -181,19 +240,63 @@ export default function ReviewQueuePage() {
             <p className="muted">{entry.throwing_hand} hand · {entry.frame_count} frames</p>
             {entry.notes && <p>{entry.notes}</p>}
             {entry.error && <p className="error">Pipeline error: {entry.error}</p>}
-            <details className="source-video">
-              <summary>Open source video</summary>
-              <video
-                className="review-video"
-                controls
-                preload="metadata"
-                src={`/api/log/${entry.entry_id}/video`}
-              />
-            </details>
-            {entry.throw_style !== 'standing' ? (
+            <SourceVideo entry={entry} />
+            {entry.technique_family &&
+            entry.technique_family !== 'stationary' &&
+            entry.review_protocols.length > 0 ? (
+              <div className="review-workspace technique-review-workspace">
+                <div className="review-preview-column">
+                  <FramePreview
+                    entry={entry}
+                    heading="Inspect source frames"
+                    useLabel="Select frame for annotation"
+                    onUseFrame={(frameIndex) => setAnnotationFrames((current) => ({
+                      ...current,
+                      [entry.entry_id]: frameIndex,
+                    }))}
+                  />
+                  {annotationFrames[entry.entry_id] !== undefined && (
+                    <p className="muted" role="status">
+                      Selected frame {annotationFrames[entry.entry_id]}. Use it to set a phase or
+                      event frame bound.
+                    </p>
+                  )}
+                </div>
+                <aside className="technique-review-controls">
+                  {['awaiting_review', 'not_supported'].includes(entry.status) && (
+                    <form
+                      className="review-form"
+                      onSubmit={(event) => void submitReview(entry, event)}
+                    >
+                      <h3>Confirm camera view</h3>
+                      <label>
+                        Coach-confirmed camera view
+                        <select name="camera_view" defaultValue={entry.camera_view || 'unknown'} required>
+                          <option value="unknown">Unknown / insufficient evidence</option>
+                          <option value="side">Side</option>
+                          <option value="front">Front</option>
+                          <option value="rear">Rear</option>
+                          <option value="oblique">Oblique</option>
+                        </select>
+                      </label>
+                      <button className="primary" type="submit" disabled={busyEntry === entry.entry_id}>
+                        Save camera review
+                      </button>
+                    </form>
+                  )}
+                  {['awaiting_annotation', 'review_packet_created', 'processing', 'processing_rule'].includes(entry.status) && (
+                    <TechniqueReviewForm
+                      entry={entry}
+                      selectedFrame={annotationFrames[entry.entry_id] ?? null}
+                      onCreated={refresh}
+                    />
+                  )}
+                </aside>
+              </div>
+            ) : entry.throw_style !== 'standing' ? (
               <p className="warning">
-                This throw style is stored for the log, but the current analysis pipeline supports
-                standing throws only.
+                A confirmed registered non-standing technique is required to create a review packet.
+                No automatic technique measurements are currently available.
               </p>
             ) : (
             <div className="review-workspace">

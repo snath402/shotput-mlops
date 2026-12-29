@@ -6,11 +6,43 @@ It validates the protocol against the technique registry and the annotation
 record against the human-reviewed technique-event contract, then writes a
 review-only JSON packet under that attempt's `processed` folder.
 
-This is an evidence-intake and review pipeline, not a technique-analysis model.
-It does not estimate technique, infer missing events, extract pose, calculate
+The local dashboard also provides this workflow in the coach review queue.
+After confirming the camera view for a non-standing upload, the coach confirms
+the registered protocol and context, enters phase coverage and any reviewed
+events, and supplies seated setup/holding-bar evidence when applicable. The
+dashboard validates the same contract and saves the packet beside the attempt's
+other processed files; the latest packet is available from the review queue.
+The queue includes an exact-frame preview with previous/next controls and a frame
+scrubber. Select a frame there, then apply it to a phase or event start/end bound
+in the annotation form.
+Unknown phases can be left unrecorded. This workflow does not run automatic
+technique measurements or replace review against the source video.
+
+The evidence packet is an intake and review workflow, not a technique-analysis model.
+It does not estimate technique, infer missing events, calculate
 biomechanics, score technique, or make competition/rules decisions. Suggested
 phase labels are annotation starters only; they are not required or validated
 event sequences. The standing measurement workflow remains separate.
+
+The packet also includes a reviewed timing summary for consecutive events.
+When both event ranges are visible and non-overlapping, it gives the minimum
+and maximum separation in frames and seconds calculated using the video's
+nominal FPS. Overlapping or ambiguous ranges produce insufficient evidence.
+These bounds describe the reviewer-marked ranges, not automatically detected
+events; nominal FPS does not establish accurate timing for variable-frame-rate
+video. The coach review queue displays this summary without assigning a score.
+
+After creating a packet in the coach queue, **Extract experimental pose
+candidates** runs the existing 2D pose tracker over the reviewed clip. The
+result is tied to the packet and video hash. The dashboard shows only how many
+frames had a candidate and the range of image-plane knee-angle candidates when
+at least five frames meet the visibility threshold; the local CSV is not
+exposed by the chart gallery. The ranges are raw 2D projections, affected by
+camera view, occlusion and tracker error; they are not anatomical 3D angles.
+Pose detections are unvalidated for these techniques and do not establish
+anatomical accuracy, event timing, performance, or a score. The pose model
+must already be installed. To repeat a run, create a new review packet;
+historical candidate files are not overwritten.
 
 ## Input layout
 

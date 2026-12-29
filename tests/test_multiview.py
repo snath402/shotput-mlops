@@ -349,6 +349,34 @@ class ReconstructionSequenceValidationTests(TriangulationTests):
         self.assertEqual(len(report["records"]), 2)
         self.assertIn("not established", report["scope"])
 
+    def test_rejects_row_landmark_different_from_observations(self) -> None:
+        frames = [{
+            "frame_index": 30,
+            "landmark_id": "left_hip",
+            "observations": self.observations,
+        }]
+        with self.assertRaisesRegex(ValueError, "must match every observation"):
+            validate_reconstruction_sequence(
+                frames, self.cameras, synchronization_status="validated",
+                max_time_skew_seconds=0.01, max_reprojection_error_px=0.5,
+                min_observation_confidence=0.5,
+            )
+
+    def test_independent_reference_label_does_not_establish_validation(self) -> None:
+        frames = [{
+            "frame_index": 30,
+            "landmark_id": "right_hip",
+            "observations": self.observations,
+            "reference_position_m": tuple(self.position),
+        }]
+        report = validate_reconstruction_sequence(
+            frames, self.cameras, synchronization_status="validated",
+            max_time_skew_seconds=0.01, max_reprojection_error_px=0.5,
+            min_observation_confidence=0.5, validation_reference="motion_capture",
+        )
+        self.assertEqual(report["summary"]["available_count"], 1)
+        self.assertFalse(report["athlete_accuracy_validated"])
+
     def test_independent_reference_is_explicit_and_occlusion_is_recorded(self) -> None:
         frames = [
             {
@@ -367,7 +395,7 @@ class ReconstructionSequenceValidationTests(TriangulationTests):
             min_observation_confidence=0.5,
             validation_reference="motion_capture",
         )
-        self.assertTrue(report["athlete_accuracy_validated"])
+        self.assertFalse(report["athlete_accuracy_validated"])
         self.assertEqual(report["records"][0]["status"], "insufficient_evidence")
         self.assertIn("At least two", report["records"][0]["reason"])
 

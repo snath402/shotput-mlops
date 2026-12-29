@@ -102,7 +102,10 @@ class WorkflowStore:
             rows = connection.execute(
                 """
                 SELECT * FROM upload_entries
-                WHERE status IN ('awaiting_review', 'ready_for_analysis', 'processing', 'failed')
+                WHERE status IN (
+                    'awaiting_review', 'awaiting_annotation', 'ready_for_analysis',
+                    'review_packet_created', 'processing', 'processing_rule', 'failed', 'not_supported'
+                )
                 ORDER BY created_at ASC
                 """
             ).fetchall()

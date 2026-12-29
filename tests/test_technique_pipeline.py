@@ -81,6 +81,24 @@ def build(row=None, **kwargs):
 
 
 class TechniquePipelineTests(unittest.TestCase):
+    def test_reviewed_event_timing_preserves_frame_uncertainty(self):
+        events = [
+            {"order_index": 0, "event_name": "drive", "phase": "drive", "outcome": "visible",
+             "frame_start": 10, "frame_end": 12, "confidence": .8, "note": ""},
+            {"order_index": 1, "event_name": "contact", "phase": "glide", "outcome": "visible",
+             "frame_start": 20, "frame_end": 22, "confidence": .8, "note": ""},
+            {"order_index": 2, "event_name": "release", "phase": "delivery", "outcome": "ambiguous",
+             "frame_start": 30, "frame_end": 31, "confidence": None, "note": "occluded"},
+        ]
+        timing = build(config(event_evidence=evidence(events=events)))["reviewed_timing"]
+        self.assertEqual(timing["intervals"][0]["frame_interval"], [8, 12])
+        self.assertAlmostEqual(timing["intervals"][0]["nominal_seconds_interval"][0], 8 / 30)
+        self.assertEqual(timing["intervals"][1]["quality_status"], "insufficient_evidence")
+        self.assertIsNone(timing["intervals"][1]["frame_interval"])
+        events[1]["frame_start"] = 11
+        timing = build(config(event_evidence=evidence(events=events)))["reviewed_timing"]
+        self.assertEqual(timing["intervals"][0]["quality_status"], "insufficient_evidence")
+
     def test_registry_non_standing_families_have_review_pipeline_profiles(self):
         non_standing = {
             protocol.family

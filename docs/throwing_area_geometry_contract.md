@@ -46,3 +46,32 @@ geometry.
 The schema documents JSON structure; use the Python validator for finite-number,
 polygon, path-containment, and readiness checks. This record is a local metadata
 contract only and is not currently consumed by a measurement or dashboard API.
+
+## Documented survey workflow
+
+1. Identify the recording and the actual throwing area. Keep the survey and
+   calibration references with that recording locally. Select and document a
+   right-handed frame: for example, origin at the circle centre at ground level,
+   positive Y toward the sector, positive Z up, and positive X to complete the
+   right-handed frame. Record the actual axis descriptions; do not assume that
+   the camera view defines this frame.
+2. Survey the circle centre and inner boundary radius in metres. Survey the
+   transverse reference used for exit checks, and the **inner edges** of the
+   sector markings, including their common origin and the two outward directions.
+   Confirm which edition and competition context apply; the geometry contract
+   validates structure, not regulatory conformity.
+3. Survey visible portions of the inner, top, and outer stopboard surfaces as
+   separate ordered planar XYZ polygons. Record a surface as uncertain or missing
+   when it cannot be surveyed or represented adequately by one planar polygon;
+   a curved face must not be silently flattened and treated as exact. Do not
+   infer physical contact from a projected overlap.
+4. Validate the world-frame calibration against independent surveyed control
+   points and document the method, reference and timestamp. A survey of geometry
+   alone does not calibrate cameras or synchronise multiple views. Quantify and
+   record boundary-position and calibration uncertainty in metres. Preserve
+   uncertainty or missing status where validation or an estimate is unavailable.
+5. Record source and human confirmation, validate the resulting JSON using
+   `validate_throwing_area_geometry`, and inspect its blockers. Readiness means
+   only that required declarations are structurally complete; it is not proof
+   of calibration accuracy, camera coverage, or fitness for adjudication. Keep
+   the completed record under the local attempt directory.

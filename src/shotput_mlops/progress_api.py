@@ -26,6 +26,10 @@ from pydantic import BaseModel, Field
 
 from shotput_mlops.auth import AuthStore, User
 from shotput_mlops.competition_profile import CompetitionProfile
+from shotput_mlops.technique_pipeline import (
+    NON_STANDING_PHASE_LABELS,
+    build_technique_review_report,
+)
 from shotput_mlops.techniques import TECHNIQUE_PROTOCOLS, select_protocol
 from shotput_mlops.workflow_store import WorkflowStore
 from shotput_mlops.rule_review import contract_payload
@@ -511,6 +515,16 @@ class ProjectProgress:
                 "filename": f"{stem}_angular_momentum.json",
                 "fields": (),
             },
+            "shot_trajectory": {
+                "filename": f"{stem}_shot_trajectory.json",
+                "fields": (),
+            },
+            "rule_review": {
+                "filename": f"{stem}_rule_review.json",
+                "fields": (),
+            },
+            "event_validation": {"filename": f"{stem}_event_validation.json", "fields": ()},
+            "pose_validation": {"filename": f"{stem}_pose_validation.json", "fields": ()},
         }
         def unavailable(reason: str) -> dict[str, Any]:
             return {
@@ -540,6 +554,10 @@ class ProjectProgress:
                 "attempt_id": attempt_id,
                 "release_parameters": unavailable(reason),
                 "angular_momentum": unavailable(reason),
+                "shot_trajectory": unavailable(reason),
+                "rule_review": unavailable(reason),
+                "event_validation": unavailable(reason),
+                "pose_validation": unavailable(reason),
             }
 
         manifest_path, manifest = self._manifest_for(processed, stem)
@@ -596,6 +614,37 @@ class ProjectProgress:
                 results[kind] = insufficient(
                     "The manifest-listed output does not contain a JSON object."
                 )
+                continue
+            if kind in {"event_validation", "pose_validation"}:
+                from shotput_mlops.event_detection_validation import evaluate_event_detection
+                from shotput_mlops.pose_validation import evaluate_projected_angles
+
+                try:
+                    if record.get("attempt_id") != attempt_id:
+                        raise ValueError("Attempt identity does not match")
+                    source_hash = manifest.get("video_sha256")
+                    if (not isinstance(source_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", source_hash)
+                            or record.get("source_video_sha256") != source_hash):
+                        raise ValueError("Validation source does not match the current manifest")
+                    if not isinstance(record.get("reference_provenance"), str) or not record["reference_provenance"].strip():
+                        raise ValueError("Reference provenance is required")
+                    validation = (evaluate_event_detection(record) if kind == "event_validation"
+                                  else evaluate_projected_angles(record))
+                except (ValueError, TypeError, OverflowError):
+                    results[kind] = insufficient("The reviewed validation data are missing or invalid.")
+                else:
+                    results[kind] = {"availability_status": "available", "quality_status": "review_comparison",
+                                     "reason": validation.pop("limitations"), "values": validation}
+                continue
+            if kind == "rule_review":
+                from shotput_mlops.rule_review_dashboard import summarize_rule_review
+
+                results[kind] = summarize_rule_review(record, attempt_id)
+                continue
+            if kind == "shot_trajectory":
+                from shotput_mlops.trajectory_dashboard import summarize_trajectory
+
+                results[kind] = summarize_trajectory(record, attempt_id)
                 continue
             if record.get("status") == "insufficient_evidence":
                 results[kind] = insufficient(
@@ -703,6 +752,10 @@ class ProjectProgress:
             "attempt_id": attempt_id,
             "release_parameters": results["release_parameters"],
             "angular_momentum": results["angular_momentum"],
+            "shot_trajectory": results["shot_trajectory"],
+            "rule_review": results["rule_review"],
+            "event_validation": results["event_validation"],
+            "pose_validation": results["pose_validation"],
         }
 
     def attempt_review(
@@ -1114,6 +1167,38 @@ class LoginRequest(BaseModel):
 class UploadReviewRequest(BaseModel):
     camera_view: str = Field(pattern=r"^(side|front|rear|oblique|unknown)$")
     release_frame: int | None = Field(default=None, ge=0)
+
+
+class TechniqueReviewRequest(BaseModel):
+    protocol_id: str = Field(min_length=1, max_length=64)
+    context: str = Field(pattern=r"^(competition|training)$")
+    camera_id: str = Field(min_length=1, max_length=100)
+    recovery: str = Field(pattern=r"^(reverse|non_reverse|unknown)$")
+    variant: str | None = Field(default=None, max_length=200)
+    visible_phase_coverage: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    seated_setup: dict[str, Any] | None = None
+    holding_bar: dict[str, Any] | None = None
+    landmarks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RuleMotionRequest(BaseModel):
+    region_label: str = Field(pattern=r"^(stopboard|circle_boundary|landing_area)$")
+    left: float = Field(ge=0, le=1)
+    top: float = Field(ge=0, le=1)
+    right: float = Field(ge=0, le=1)
+    bottom: float = Field(ge=0, le=1)
+    camera_static_confirmed: bool
+
+
+class ExitTimingReviewRequest(BaseModel):
+    first_exit_start: int = Field(ge=0)
+    first_exit_end: int = Field(ge=0)
+    ground_contact_start: int = Field(ge=0)
+    ground_contact_end: int = Field(ge=0)
+    events_human_confirmed: bool
+    uninterrupted_trial_confirmed: bool
+    applicable_2024_confirmed: bool
 
 
 class UserCreateRequest(BaseModel):
@@ -1631,10 +1716,33 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             )
             selection = config.get("technique_selection", {})
             protocol = selection.get("protocol", {})
+            protocol_id = protocol.get("id")
+            selected_protocol = next(
+                (item for item in TECHNIQUE_PROTOCOLS if item.id == protocol_id),
+                None,
+            )
+            family = None if selected_protocol is None else selected_protocol.family
             entry["technique_protocol_id"] = protocol.get("id")
             entry["technique_label"] = protocol.get("display_label")
+            entry["technique_family"] = family
             entry["attempt_context"] = config.get("attempt_context")
             entry["competition_profile"] = config.get("competition_profile")
+            entry["review_protocols"] = [
+                {
+                    "id": item.id,
+                    "display_label": item.display_label,
+                    "supported_contexts": list(item.supported_contexts),
+                }
+                for item in TECHNIQUE_PROTOCOLS
+                if family in NON_STANDING_PHASE_LABELS and item.family == family
+            ]
+            entry["phase_labels"] = (
+                list(NON_STANDING_PHASE_LABELS[family])
+                if family in NON_STANDING_PHASE_LABELS else []
+            )
+            entry["technique_review_available"] = bool(
+                config.get("technique_review_relpath")
+            )
         return entries
 
     @app.get("/api/uploads/{entry_id}/frame")
@@ -1676,7 +1784,10 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         entry = workflows.get_entry(entry_id)
         if entry is None:
             raise HTTPException(status_code=404, detail="Upload entry not found")
-        if entry["status"] not in {"awaiting_review", "failed", "ready_for_analysis"}:
+        if entry["status"] not in {
+            "awaiting_review", "awaiting_annotation", "failed",
+            "ready_for_analysis", "not_supported", "review_packet_created",
+        }:
             raise HTTPException(status_code=409, detail="Upload is not awaiting review")
         source = "unknown" if payload.camera_view == "unknown" else "human_confirmed"
         try:
@@ -1690,7 +1801,16 @@ def create_app(project_root: Path | None = None) -> FastAPI:
                 raise HTTPException(status_code=422, detail="Release frame is outside the video")
             status = "ready_for_analysis"
         else:
-            status = "not_supported"
+            config_path = entry_file(entry, "config_relpath")
+            existing_config = json.loads(config_path.read_text(encoding="utf-8"))
+            protocol_selection = existing_config.get("technique_selection", {})
+            selected_protocol = protocol_selection.get("protocol", {})
+            if selected_protocol.get("id") == "unknown_unconfirmed":
+                raise HTTPException(
+                    status_code=422,
+                    detail="A coach must confirm a registered technique before review",
+                )
+            status = "awaiting_annotation"
         config_path = entry_file(entry, "config_relpath")
         config = json.loads(config_path.read_text(encoding="utf-8"))
         config["camera_view"] = payload.camera_view
@@ -1701,6 +1821,9 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         config["protocol"] = (
             "standing_power_position" if entry["throw_style"] == "standing" else None
         )
+        if entry["throw_style"] != "standing":
+            config.pop("technique_review_relpath", None)
+            config.pop("technique_review_config_relpath", None)
         temp_config = config_path.with_suffix(".json.tmp")
         temp_config.write_text(json.dumps(config, indent=2), encoding="utf-8")
         os.replace(temp_config, config_path)
@@ -1712,6 +1835,448 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             status,
         )
         return {"entry_id": entry_id, "status": status, "camera_view_source": source}
+
+    @app.post("/api/uploads/{entry_id}/technique-review", status_code=201)
+    def create_technique_review_packet(
+        entry_id: str,
+        payload: TechniqueReviewRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        reviewer = require_coach(request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        if entry["status"] not in {"awaiting_annotation", "review_packet_created"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Confirm the camera view before annotating this attempt",
+            )
+
+        config_path = entry_file(entry, "config_relpath")
+        upload_config = json.loads(config_path.read_text(encoding="utf-8"))
+        upload_selection = upload_config.get("technique_selection", {})
+        upload_protocol = upload_selection.get("protocol", {})
+        upload_protocol_id = upload_protocol.get("id")
+        upload_family = next(
+            (
+                item.family for item in TECHNIQUE_PROTOCOLS
+                if item.id == upload_protocol_id
+            ),
+            None,
+        )
+        if upload_family not in NON_STANDING_PHASE_LABELS:
+            raise HTTPException(
+                status_code=409,
+                detail="The review-only packet pipeline supports registered non-standing techniques",
+            )
+        try:
+            selection = select_protocol(
+                payload.protocol_id,
+                payload.context,
+                "coach_confirmed",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if selection.protocol.family != upload_family:
+            raise HTTPException(
+                status_code=422,
+                detail="The confirmed protocol must match the uploaded technique family",
+            )
+
+        video_path = entry_file(entry, "video_relpath")
+        capture = cv2.VideoCapture(str(video_path))
+        try:
+            if not capture.isOpened():
+                raise HTTPException(status_code=422, detail="Could not decode uploaded video")
+            fps = float(capture.get(cv2.CAP_PROP_FPS))
+            frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+            width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        finally:
+            capture.release()
+        if (
+            not math.isfinite(fps) or fps <= 0 or frame_count < 1
+            or width < 1 or height < 1
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Video metadata is incomplete or invalid for review",
+            )
+
+        video_digest = hashlib.sha256()
+        with video_path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                video_digest.update(chunk)
+        evidence = {
+            "attempt_id": entry["attempt_id"],
+            "reviewer_id": reviewer.username,
+            "context": selection.context,
+            "approach": selection.protocol.family,
+            "approach_source": "coach_confirmed",
+            "variant": payload.variant,
+            "throwing_hand": entry["throwing_hand"],
+            "recovery": payload.recovery,
+            "camera": {
+                "camera_id": payload.camera_id.strip(),
+                "view": entry["camera_view"],
+                "fps": fps,
+            },
+            "frame_count": frame_count,
+            "visible_phase_coverage": payload.visible_phase_coverage,
+            "events": payload.events,
+            "seated_setup": payload.seated_setup,
+            "holding_bar": payload.holding_bar,
+            "landmarks": payload.landmarks,
+        }
+        review_config = {
+            "schema_version": 1,
+            "attempt_id": entry["attempt_id"],
+            "protocol_id": selection.protocol.id,
+            "context": selection.context,
+            "confirmation_provenance": "coach_confirmed",
+            "video_path": video_path.relative_to(root).as_posix(),
+            "evidence": evidence,
+        }
+        try:
+            report = build_technique_review_report(
+                review_config,
+                video_name=video_path.name,
+                video_sha256=video_digest.hexdigest(),
+                video_frame_count=frame_count,
+                video_fps=fps,
+                video_width=width,
+                video_height=height,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        review_run_id = uuid.uuid4().hex
+        report["review_run_id"] = review_run_id
+        attempt_dir = config_path.parent.parent
+        annotations_dir = (attempt_dir / "annotations").resolve()
+        processed_dir = (attempt_dir / "processed").resolve()
+        try:
+            annotations_dir.relative_to(root.resolve())
+            processed_dir.relative_to(root.resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid review storage path") from exc
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        review_config_path = annotations_dir / (
+            f"{entry['attempt_id']}_technique_review_{review_run_id}.json"
+        )
+        report_path = processed_dir / (
+            f"{entry['attempt_id']}_{review_run_id}_technique_review.json"
+        )
+        try:
+            with review_config_path.open("x", encoding="utf-8", newline="\n") as output:
+                json.dump(review_config, output, indent=2, ensure_ascii=False)
+                output.write("\n")
+            with report_path.open("x", encoding="utf-8", newline="\n") as output:
+                json.dump(report, output, indent=2, ensure_ascii=False)
+                output.write("\n")
+        except OSError:
+            review_config_path.unlink(missing_ok=True)
+            report_path.unlink(missing_ok=True)
+            raise
+
+        upload_config["technique_review_relpath"] = (
+            report_path.relative_to(root).as_posix()
+        )
+        upload_config["technique_review_config_relpath"] = (
+            review_config_path.relative_to(root).as_posix()
+        )
+        temp_config_path = config_path.with_name(
+            f".{config_path.name}.{review_run_id}.tmp"
+        )
+        try:
+            with temp_config_path.open("x", encoding="utf-8", newline="\n") as output:
+                json.dump(upload_config, output, indent=2, ensure_ascii=False)
+                output.write("\n")
+            os.replace(temp_config_path, config_path)
+        except OSError:
+            temp_config_path.unlink(missing_ok=True)
+            raise
+        workflows.update_status(entry_id, "review_packet_created")
+        return {
+            "entry_id": entry_id,
+            "status": "review_packet_created",
+            "review_run_id": review_run_id,
+            "report": report,
+        }
+
+    @app.get("/api/uploads/{entry_id}/technique-review")
+    def get_technique_review_packet(
+        entry_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        require_coach(request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        upload_config = json.loads(
+            entry_file(entry, "config_relpath").read_text(encoding="utf-8")
+        )
+        report_relpath = upload_config.get("technique_review_relpath")
+        if not isinstance(report_relpath, str):
+            raise HTTPException(status_code=404, detail="Review packet not found")
+        report_path = (root / report_relpath).resolve()
+        expected_processed_dir = (
+            entry_file(entry, "config_relpath").parent.parent / "processed"
+        ).resolve()
+        try:
+            report_path.relative_to(expected_processed_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Review packet not found") from exc
+        if not report_path.is_file():
+            raise HTTPException(status_code=404, detail="Review packet not found")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        if not isinstance(report, dict):
+            raise HTTPException(status_code=500, detail="Review packet is invalid")
+        return report
+
+    def pose_candidate_paths(entry: dict[str, Any], report: dict[str, Any]) -> tuple[Path, Path]:
+        run_id = report.get("review_run_id")
+        if (not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
+                or report.get("attempt_id") != entry["attempt_id"]):
+            raise HTTPException(status_code=409, detail="The review packet identity is invalid")
+        attempt_dir = entry_file(entry, "config_relpath").parent.parent.resolve()
+        processed = (attempt_dir / "processed").resolve()
+        try:
+            processed.relative_to(attempt_dir)
+            attempt_dir.relative_to(root.resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Processed directory not found") from exc
+        csv_path = (processed / f"{run_id}_pose_candidates.csv").resolve()
+        summary_path = (processed / f"{run_id}_pose_summary.json").resolve()
+        if csv_path.parent != processed or summary_path.parent != processed:
+            raise HTTPException(status_code=404, detail="Pose candidate output not found")
+        return csv_path, summary_path
+
+    @app.post("/api/uploads/{entry_id}/pose-candidates", status_code=202)
+    def start_pose_candidates(entry_id: str, request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
+        from shotput_mlops.nonstanding_pose import run_pose_candidates
+
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None or entry["throw_style"] == "standing" or entry["status"] != "review_packet_created":
+            raise HTTPException(status_code=409, detail="A completed non-standing review packet is required")
+        video = entry_file(entry, "video_relpath")
+        model = root / "models" / "pose_landmarker_lite.task"
+        if not model.is_file():
+            raise HTTPException(status_code=503, detail="The pose model is not installed")
+        csv_path, summary_path = pose_candidate_paths(entry, report)
+        if csv_path.exists() or summary_path.exists():
+            raise HTTPException(status_code=409, detail="Pose candidates already exist for this review; create a new review packet to rerun")
+
+        def run() -> None:
+            try:
+                run_pose_candidates(video, model, report, csv_path, summary_path, root)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                workflows.update_status(entry_id, "review_packet_created", "Pose candidate extraction failed; create a new review packet to retry.")
+            else:
+                workflows.update_status(entry_id, "review_packet_created")
+
+        workflows.update_status(entry_id, "processing")
+        background_tasks.add_task(run)
+        return {"entry_id": entry_id, "status": "processing"}
+
+    @app.get("/api/uploads/{entry_id}/pose-candidates")
+    def get_pose_candidates(entry_id: str, request: Request) -> dict[str, Any]:
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        _, summary_path = pose_candidate_paths(entry, report)
+        if not summary_path.is_file():
+            if entry["status"] != "processing" and str(entry.get("error") or "").startswith("Pose candidate"):
+                raise HTTPException(status_code=409, detail="Pose candidate extraction failed; create a new review packet to retry")
+            raise HTTPException(status_code=404, detail="Pose candidate summary not found")
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=409, detail="Pose candidate summary is invalid") from exc
+        if (not isinstance(summary, dict) or type(summary.get("schema_version")) is not int
+                or summary["schema_version"] != 1
+                or summary.get("status") != "unvalidated_model_candidates"
+                or type(summary.get("frame_count")) is not int
+                or summary["frame_count"] != report["source"]["frame_count"]
+                or type(summary.get("pose_detected_frames")) is not int
+                or not 0 <= summary["pose_detected_frames"] <= summary["frame_count"]
+                or summary.get("attempt_id") != entry["attempt_id"]
+                or summary.get("review_run_id") != report["review_run_id"]
+                or summary.get("video_sha256") != report["source"]["sha256"]):
+            raise HTTPException(status_code=409, detail="Pose candidate summary does not match this review")
+        video_digest = hashlib.sha256()
+        with entry_file(entry, "video_relpath").open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                video_digest.update(chunk)
+        if video_digest.hexdigest() != summary["video_sha256"]:
+            raise HTTPException(status_code=409, detail="Source video has changed since pose extraction")
+        projected = {}
+        candidate_angles = summary.get("projected_knee_angles")
+        for side in ("left", "right"):
+            item = candidate_angles.get(side) if isinstance(candidate_angles, dict) else None
+            bounds = item.get("range_deg") if isinstance(item, dict) else None
+            count = item.get("sample_count") if isinstance(item, dict) else None
+            if (isinstance(item, dict) and item.get("status") == "unvalidated_candidates"
+                    and type(count) is int and 5 <= count <= summary["frame_count"]
+                    and isinstance(bounds, list) and len(bounds) == 2
+                    and all(type(v) in (int, float) and 0 <= v <= 180 and math.isfinite(v) for v in bounds)
+                    and bounds[0] <= bounds[1]):
+                projected[side] = {"status": "unvalidated_candidates", "sample_count": count, "range_deg": bounds}
+            else:
+                projected[side] = {"status": "insufficient_evidence", "sample_count": None, "range_deg": None}
+        return {"status": summary["status"], "frame_count": summary["frame_count"],
+                "pose_detected_frames": summary["pose_detected_frames"],
+                "projected_knee_angles": projected,
+                "reason": "Unvalidated 2D candidates require review and are not technique scores or rule decisions."}
+
+    def motion_candidate_path(entry: dict[str, Any], report: dict[str, Any]) -> Path:
+        pose_path, _ = pose_candidate_paths(entry, report)
+        path = (pose_path.parent / f'{report["review_run_id"]}_rule_motion.json').resolve()
+        if path.parent != pose_path.parent:
+            raise HTTPException(status_code=404, detail="Motion candidate output not found")
+        return path
+
+    @app.post("/api/uploads/{entry_id}/rule-motion", status_code=202)
+    def start_rule_motion(entry_id: str, payload: RuleMotionRequest, request: Request,
+                          background_tasks: BackgroundTasks) -> dict[str, Any]:
+        from shotput_mlops.rule_video_candidates import detect_region_motion
+
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None or entry["throw_style"] == "standing" or entry["status"] != "review_packet_created":
+            raise HTTPException(status_code=409, detail="A completed non-standing review packet is required")
+        if not payload.camera_static_confirmed:
+            raise HTTPException(status_code=422, detail="Confirm a fixed camera before searching for motion")
+        if payload.right <= payload.left or payload.bottom <= payload.top:
+            raise HTTPException(status_code=422, detail="Region bounds must be ordered")
+        video = entry_file(entry, "video_relpath")
+        output = motion_candidate_path(entry, report)
+        if output.exists():
+            raise HTTPException(status_code=409, detail="Motion candidates already exist for this review; create a new packet to rerun")
+
+        def run() -> None:
+            try:
+                detect_region_motion(video, report, [payload.left, payload.top, payload.right, payload.bottom],
+                                     payload.region_label, output)
+            except (OSError, ValueError, KeyError, cv2.error):
+                workflows.update_status(entry_id, "review_packet_created", "Motion candidate extraction failed; create a new review packet to retry.")
+            else:
+                workflows.update_status(entry_id, "review_packet_created")
+
+        workflows.update_status(entry_id, "processing_rule")
+        background_tasks.add_task(run)
+        return {"entry_id": entry_id, "status": "processing_rule"}
+
+    @app.get("/api/uploads/{entry_id}/rule-motion")
+    def get_rule_motion(entry_id: str, request: Request) -> dict[str, Any]:
+        from shotput_mlops.nonstanding_pose import _digest
+
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        path = motion_candidate_path(entry, report)
+        if not path.is_file():
+            if entry["status"] != "processing_rule" and str(entry.get("error") or "").startswith("Motion candidate"):
+                raise HTTPException(status_code=409, detail="Motion candidate extraction failed")
+            raise HTTPException(status_code=404, detail="Motion candidate summary not found")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            ranges = data["candidate_ranges"]
+            valid = (isinstance(data, dict) and data.get("schema_version") == 1
+                     and data.get("status") == "unvalidated_motion_candidates"
+                     and data.get("attempt_id") == entry["attempt_id"]
+                     and data.get("review_run_id") == report["review_run_id"]
+                     and data.get("video_sha256") == report["source"]["sha256"]
+                     and data.get("frame_count") == report["source"]["frame_count"]
+                     and data.get("region_label") in {"stopboard", "circle_boundary", "landing_area"}
+                     and isinstance(ranges, list) and len(ranges) <= 100
+                     and all(isinstance(r, list) and len(r) == 2 and all(type(v) is int for v in r)
+                             and 0 <= r[0] <= r[1] < data["frame_count"] for r in ranges)
+                     and type(data.get("truncated")) is bool)
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+            valid = False
+        if not valid or _digest(entry_file(entry, "video_relpath")) != data["video_sha256"]:
+            raise HTTPException(status_code=409, detail="Motion candidate summary is invalid or stale")
+        return {"status": data["status"], "region_label": data["region_label"],
+                "candidate_ranges": ranges, "truncated": data["truncated"],
+                "reason": "Image motion is not contact or a foul; missed motion does not establish compliance. Human frame review is required."}
+
+    def exit_timing_path(entry: dict[str, Any], report: dict[str, Any]) -> Path:
+        pose_path, _ = pose_candidate_paths(entry, report)
+        path = (pose_path.parent / f'{report["review_run_id"]}_exit_timing_review.json').resolve()
+        if path.parent != pose_path.parent:
+            raise HTTPException(status_code=404, detail="Rule review output not found")
+        return path
+
+    @app.post("/api/uploads/{entry_id}/exit-timing-review", status_code=201)
+    def create_exit_timing_review(entry_id: str, payload: ExitTimingReviewRequest,
+                                  request: Request) -> dict[str, Any]:
+        from shotput_mlops.nonstanding_pose import _digest
+        from shotput_mlops.rule_events import detect_exit_timing_candidate
+        from shotput_mlops.rule_review import FrameEvidence
+        from shotput_mlops.rule_review_dashboard import summarize_rule_review
+
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None or entry["status"] != "review_packet_created":
+            raise HTTPException(status_code=409, detail="A completed review packet is required")
+        count = report["source"]["frame_count"]
+        pairs = ((payload.first_exit_start, payload.first_exit_end),
+                 (payload.ground_contact_start, payload.ground_contact_end))
+        if any(start > end or end >= count for start, end in pairs):
+            raise HTTPException(status_code=422, detail="Frame intervals must be ordered and within the video")
+        if _digest(entry_file(entry, "video_relpath")) != report["source"]["sha256"]:
+            raise HTTPException(status_code=409, detail="Source video changed since review")
+        camera = report["source"]["camera_id"]
+        def evidence(bounds: tuple[int, int], label: str) -> FrameEvidence:
+            return FrameEvidence("reviewed_source", camera, bounds[0], bounds[1], label,
+                                 "Reviewer-marked interval; confirm visibility.")
+        result = detect_exit_timing_candidate(
+            entry["attempt_id"], first_exit=evidence(pairs[0], "First exit contact"),
+            first_ground_contact=evidence(pairs[1], "First shot-ground contact"),
+            events_human_confirmed=payload.events_human_confirmed,
+            uninterrupted_trial_confirmed=payload.uninterrupted_trial_confirmed,
+            applicable_2024_confirmed=payload.applicable_2024_confirmed,
+        )
+        result["source_video_sha256"] = report["source"]["sha256"]
+        result["review_inputs"] = {
+            "reviewer": require_coach(request).username,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "events_human_confirmed": payload.events_human_confirmed,
+            "uninterrupted_trial_confirmed": payload.uninterrupted_trial_confirmed,
+            "applicable_2024_confirmed": payload.applicable_2024_confirmed,
+        }
+        path = exit_timing_path(entry, report)
+        try:
+            with path.open("x", encoding="utf-8") as output:
+                json.dump(result, output, indent=2)
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail="Exit timing review already exists; create a new review packet to revise it") from exc
+        return summarize_rule_review(json.loads(json.dumps(result)), entry["attempt_id"])
+
+    @app.get("/api/uploads/{entry_id}/exit-timing-review")
+    def get_exit_timing_review(entry_id: str, request: Request) -> dict[str, Any]:
+        from shotput_mlops.nonstanding_pose import _digest
+        from shotput_mlops.rule_review_dashboard import summarize_rule_review
+
+        report = get_technique_review_packet(entry_id, request)
+        entry = workflows.get_entry(entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Upload entry not found")
+        path = exit_timing_path(entry, report)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Exit timing review not found")
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(result, dict) or result.get("source_video_sha256") != report["source"]["sha256"]
+                    or _digest(entry_file(entry, "video_relpath")) != result["source_video_sha256"]):
+                raise ValueError("Stale review")
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail="Exit timing review is invalid or stale") from exc
+        return summarize_rule_review(result, entry["attempt_id"])
 
     @app.post("/api/uploads/{entry_id}/run", status_code=202)
     def run_upload_pipeline(
@@ -1726,7 +2291,10 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         if entry["throw_style"] != "standing":
             raise HTTPException(
                 status_code=409,
-                detail="The current pipeline analyses standing throws only",
+                detail=(
+                    "This endpoint runs automatic standing-throw analysis only. "
+                    "Use the coach review form to create a non-standing review packet."
+                ),
             )
         if entry["status"] != "ready_for_analysis" or entry["release_frame"] is None:
             raise HTTPException(status_code=409, detail="Coach review is required before analysis")

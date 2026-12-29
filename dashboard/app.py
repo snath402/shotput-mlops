@@ -390,13 +390,14 @@ if attempts:
                 hide_index=True,
             )
 
-    st.subheader("Release parameters & angular momentum")
+    st.subheader("Release, trajectory & angular momentum")
     if advanced_outputs is None:
         st.info("Release-parameter and angular-momentum outputs are unavailable.")
     else:
         for key, label in (
             ("release_parameters", "3D release parameters"),
             ("angular_momentum", "Whole-body angular momentum"),
+            ("shot_trajectory", "Shot landing and distance"),
         ):
             result = advanced_outputs[key]
             st.markdown(f"#### {label}")
@@ -411,7 +412,7 @@ if attempts:
                     columns[2].metric(
                         "Direction", f'{values["horizontal_direction_deg"]:.1f}°'
                     )
-                else:
+                elif key == "angular_momentum":
                     total = values["total"]
                     columns = st.columns(3)
                     for column, axis, value in zip(columns, ("X", "Y", "Z"), total):
@@ -419,6 +420,11 @@ if attempts:
                             f"Total {axis}",
                             f'{value:.3f} {result["units"]}',
                         )
+                else:
+                    st.metric("Estimated distance", f'{values["estimated_distance_m"]:.2f} m')
+                    low, high = values["distance_interval_m"]
+                    st.caption(f'Bounded interval: {low:.2f}–{high:.2f} m. '
+                               f'First ground contact: frame {values["first_contact_frame"]}.')
                 st.warning(
                     "Estimate only; not a qualified measurement. "
                     f'Uncertainty: {result["uncertainty_status"]}. {result["reason"]}'
@@ -427,6 +433,48 @@ if attempts:
                 st.warning(f'Insufficient evidence: {result["reason"]}')
             else:
                 st.info(f'Unavailable: {result["reason"]}')
+
+    st.subheader("Validation against reviewed evidence")
+    for key, label in (("event_validation", "Event candidates"), ("pose_validation", "2D pose angles")):
+        result = advanced_outputs.get(key) if advanced_outputs else None
+        st.markdown(f"#### {label}")
+        if not result or result["quality_status"] == "unavailable":
+            st.info("No reviewed validation data are available.")
+        elif result["quality_status"] != "review_comparison":
+            st.warning(f'Insufficient evidence: {result["reason"]}')
+        else:
+            values = result["values"]
+            if key == "event_validation":
+                st.write(f'Event type: {values["event_type"]}; reviewed frames: {values["reviewed_frame_count"]}')
+                st.write(f'Matched: {values["true_positives"]}; unmatched candidates: {values["false_positives"]}; '
+                         f'missed references: {values["false_negatives"]}; outside reviewed coverage: {values["excluded_predictions"]}')
+            else:
+                st.write(f'{values["side"]} knee: {values["paired_frames"]} paired frames; '
+                         f'{values["missing_prediction_frames"]} missing predictions')
+                if values["mean_absolute_error_deg"] is not None:
+                    st.write(f'Mean absolute image-plane error: {values["mean_absolute_error_deg"]:.1f}°')
+            st.caption(result["reason"])
+
+    st.subheader("Rule evidence review")
+    rule_review = advanced_outputs.get("rule_review") if advanced_outputs else None
+    if not rule_review or rule_review["quality_status"] == "unavailable":
+        st.info("Rule-review evidence is unavailable for this attempt.")
+    elif rule_review["quality_status"] != "review":
+        st.warning(f'Insufficient evidence: {rule_review["reason"]}')
+    else:
+        st.warning(rule_review["reason"])
+        for check in rule_review["checks"]:
+            with st.expander(f'{check["check_id"]}: {check["outcome"].replace("_", " ")}'):
+                st.write(f'{check["source_name"]}, {check["source_edition"]}, '
+                         f'{check["source_rule_reference"]} ({check["specification_version"]})')
+                if check.get("reason"):
+                    st.write(check["reason"])
+                st.write(f'Camera coverage: {check["camera_coverage"]}')
+                st.write(f'Confidence: {check["confidence"] if check["confidence"] is not None else "unknown"}')
+                st.write(f'Adjudication: {check["adjudication_status"]}' +
+                         (f' — {check["adjudication_decision"]}' if check["adjudication_decision"] else ""))
+                for frame in check["frames"]:
+                    st.caption(f'{frame["camera_id"]}: frames {frame["start_frame"]}–{frame["end_frame"]}')
 
     excluded_signals = (
         set(review.get("excluded_signals", {})) if review is not None else set()

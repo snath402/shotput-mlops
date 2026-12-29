@@ -45,3 +45,43 @@ be represented as official judging.
 In the contract payload, `outcomes` is canonical; the existing `statuses` key
 mirrors those same four values for current display consumers. It does not include
 adjudication states.
+
+## Local dashboard artifact
+
+The optional dashboard summary accepts the JSON-serialized output of
+`assemble_attempt_review` from `shotput_mlops.attempt_rule_review`. Store it as
+`<artifact_stem>_rule_review.json` in the attempt's processed directory and
+list its project-relative path in the current pipeline manifest's `outputs`.
+The API validates the rule source and adjudication history before returning a
+minimal summary. It does not return source-video references or adjudicator
+identities. Frame numbers are shown for review; the dashboard does not yet
+link to source frames. Generating this artifact and updating the manifest are
+not automated, and this workflow does not detect rule-related events.
+
+`detect_exit_timing_candidate` provides one limited automated comparison of
+human-reviewed first exit and ground-contact intervals for the 2024 rule
+specification. It requires explicit confirmation of the applicable edition,
+first contacts, uninterrupted trial, and a shared recording and camera. It
+returns insufficient evidence for missing confirmations, overlapping ranges,
+or unmatched views. It does not find contacts in footage or determine whether
+a trial was interrupted. Its review artifact can be registered using the
+procedure above; no automatic manifest registration is implemented.
+
+In the coach queue, the same comparison can be saved for the current reviewed
+upload. Enter the first-exit and first-ground-contact ranges and explicitly
+confirm the first contacts, uninterrupted trial, and applicable 2024 rule
+edition. If any confirmation is missing, the result remains insufficient
+evidence. The dashboard links the reviewed intervals to their source frames;
+the record stores the reviewer and input confirmations and is tied to the
+reviewed video hash. A new review packet is required to revise it. Seated or
+para competitions may use different rules; do not confirm the 2024 World
+Athletics rule unless it governs the actual event.
+
+The coach queue also offers a separate experimental motion search in a
+human-selected image rectangle for a fixed-camera non-standing recording.
+The detector finds changed pixels, not contact or a rule violation. It links
+the resulting candidate intervals to their first and last source frames for
+coach review. Camera movement, lighting, occlusion, other objects, and missed
+or unrecorded frames can produce false or missed candidates. No candidates
+does not establish compliance. Each search is tied to the current reviewed
+video; creating a new packet is required to run a different region.

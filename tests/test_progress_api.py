@@ -736,6 +736,84 @@ class ProgressApiTests(unittest.TestCase):
         self.assertNotIn("private-detail", response.text)
         self.assertNotIn(str(self.processed), response.text)
 
+    def test_validation_summary_requires_manifest_and_reviewed_coverage(self) -> None:
+        base = ("/api/attempts/athlete_001/session_001/standing_power_position"
+                "/throw_001/advanced-outputs")
+        path = self.processed / "throw_001_event_validation.json"
+        data = {"attempt_id": "throw_001", "event_type": "region_motion", "frame_count": 100,
+                "tolerance_frames": 0, "coverage_human_reviewed": True, "reviewed_ranges": [[0, 49]],
+                "reference_events": [[10, 12]], "predicted_events": [[10, 11], [60, 61]],
+                "source_video_sha256": "a" * 64, "reference_provenance": "independent reviewer",
+                "private_reference": "do-not-expose"}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.client.get(base).json()["event_validation"]["availability_status"], "unavailable")
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["video_sha256"] = "a" * 64
+        manifest["outputs"] = [path.relative_to(self.root).as_posix()]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        response = self.client.get(base)
+        self.assertEqual(response.json()["event_validation"]["values"]["excluded_predictions"], 1)
+        self.assertNotIn("do-not-expose", response.text)
+        data["coverage_human_reviewed"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.client.get(base).json()["event_validation"]["quality_status"], "insufficient_evidence")
+
+    def test_rule_review_requires_manifest_and_hides_video_reference(self) -> None:
+        from shotput_mlops.attempt_rule_review import assemble_attempt_review
+        from shotput_mlops.rule_review import FrameEvidence, RuleReview, RuleReviewOutcome, RuleSpecification
+
+        base = ("/api/attempts/athlete_001/session_001/standing_power_position"
+                "/throw_001/advanced-outputs")
+        spec = RuleSpecification("rule", "v1", "source", "edition", "reference", "criterion", ("foot",))
+        evidence = FrameEvidence("private-video", "camera", 3, 5, "event", "visible")
+        review = RuleReview("throw_001", "check", "rule", "v1", RuleReviewOutcome.REVIEW_REQUIRED,
+                            "visible", (evidence,), source_name="source", source_edition="edition",
+                            source_rule_reference="reference")
+        path = self.processed / "throw_001_rule_review.json"
+        path.write_text(json.dumps(assemble_attempt_review("throw_001", [review], [spec])), encoding="utf-8")
+        self.assertEqual(self.client.get(base).json()["rule_review"]["availability_status"], "unavailable")
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["outputs"] = [path.relative_to(self.root).as_posix()]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        response = self.client.get(base)
+        self.assertEqual(response.json()["rule_review"]["checks"][0]["outcome"], "review_required")
+        self.assertNotIn("private-video", response.text)
+
+    def test_trajectory_requires_manifest_and_valid_reviewed_evidence(self) -> None:
+        from shotput_mlops.shot_trajectory import estimate_shot_trajectory
+
+        base = ("/api/attempts/athlete_001/session_001/standing_power_position"
+                "/throw_001/advanced-outputs")
+        path = self.processed / "throw_001_shot_trajectory.json"
+        data = {
+            "schema_version": 1, "attempt_id": "throw_001", "coordinate_frame": "field",
+            "frame_rate_hz": 100, "calibration_status": "validated",
+            "geometry_status": "validated", "track_status": "human_reviewed",
+            "first_contact_status": "human_confirmed", "circle_center_xy_m": [0, 0],
+            "circle_radius_m": 1, "geometry_horizontal_error_bound_m": .02,
+            "landing_horizontal_error_bound_m": .08, "first_contact_frame": 10,
+            "contact_evidence_frames": [9, 10], "first_contact_xy_m": [3, 4],
+            "observations": [
+                {"frame_index": 5, "position_m": [1, 1, 2], "confidence": .9, "visible": True},
+                {"frame_index": 7, "position_m": [2, 2, 1], "confidence": .9, "visible": True},
+            ],
+        }
+        record = estimate_shot_trajectory(data)
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(self.client.get(base).json()["shot_trajectory"]["availability_status"], "unavailable")
+        manifest_path = self.processed / "throw_001_pipeline_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["outputs"] = [path.relative_to(self.root).as_posix()]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        response = self.client.get(base)
+        self.assertEqual(response.json()["shot_trajectory"]["values"]["estimated_distance_m"], 4)
+        self.assertNotIn("landing_xy_m", response.text)
+        record["first_contact_status"] = "unknown"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(self.client.get(base).json()["shot_trajectory"]["quality_status"], "insufficient_evidence")
+
     def test_advanced_output_quality_and_auth_states(self) -> None:
         base = (
             "/api/attempts/athlete_001/session_001/standing_power_position"

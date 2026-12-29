@@ -678,6 +678,10 @@ def validate_reconstruction_sequence(
                     f"frames[{row_number}].observations must contain "
                     "LandmarkObservation objects"
                 )
+            if observation.landmark_id != landmark_id:
+                raise ValueError(
+                    f"frames[{row_number}].landmark_id must match every observation"
+                )
             typed_observations.append(observation)
 
         result = reconstruct_landmark_3d(
@@ -753,9 +757,9 @@ def validate_reconstruction_sequence(
     return {
         "schema_version": 1,
         "validation_reference": validation_reference,
-        "athlete_accuracy_validated": (
-            validation_reference != "synthetic_projection"
-        ),
+        # An independent reference is necessary but its label alone does not
+        # establish representative coverage, reference quality, or acceptance.
+        "athlete_accuracy_validated": False,
         "scope": (
             "Synthetic or independent-reference validation only; shot-put athlete "
             "measurement accuracy is not established without representative "

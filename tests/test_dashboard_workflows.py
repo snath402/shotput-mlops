@@ -119,6 +119,32 @@ class DashboardWorkflowTests(unittest.TestCase):
         self.assertEqual(queue.json()[0]["entry_id"], uploaded["entry_id"])
         self.assertEqual(queue.json()[0]["technique_label"], "Power Position")
 
+    def test_coach_upload_creates_and_lists_new_athlete(self) -> None:
+        self.login("coach")
+        with patch(
+            "shotput_mlops.progress_api.cv2.VideoCapture",
+            return_value=self.video_capture_mock(),
+        ):
+            response = self.client.post(
+                "/api/uploads",
+                data={
+                    "athlete_id": "athlete_new",
+                    "entry_date": "2026-12-17",
+                    "throw_style": "standing",
+                    "attempt_context": "unknown",
+                    "throwing_hand": "right",
+                    "camera_view": "side",
+                },
+                files={"file": ("throw.mp4", b"video-data", "video/mp4")},
+            )
+
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["athlete_id"], "athlete_new")
+        self.assertTrue((self.root / "data" / "athletes" / "athlete_new").is_dir())
+        athletes = self.client.get("/api/athletes")
+        self.assertEqual(athletes.status_code, 200)
+        self.assertIn("athlete_new", athletes.json())
+
     def test_technique_endpoint_and_upload_store_explicit_context(self) -> None:
         self.login("athlete1")
         techniques = self.client.get("/api/techniques")
@@ -247,15 +273,170 @@ class DashboardWorkflowTests(unittest.TestCase):
 
     def test_non_standing_upload_is_kept_but_not_analysed(self) -> None:
         uploaded = self.upload("half_glide")
+        self.app.state.workflows.update_status(
+            str(uploaded["entry_id"]), "not_supported",
+        )
         self.login("coach")
+        queued = self.client.get("/api/review-queue")
+        self.assertEqual(queued.status_code, 200)
+        self.assertEqual(queued.json()[0]["status"], "not_supported")
         response = self.client.put(
             f'/api/uploads/{uploaded["entry_id"]}/review',
             json={"camera_view": "unknown", "release_frame": None},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["status"], "not_supported")
+        self.assertEqual(response.json()["status"], "awaiting_annotation")
         run = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/run')
         self.assertEqual(run.status_code, 409)
+
+    def test_coach_creates_and_retrieves_seated_review_packet(self) -> None:
+        uploaded = self.upload("seated_put_without_holding_bar", "training")
+        self.login("coach")
+        reviewed = self.client.put(
+            f'/api/uploads/{uploaded["entry_id"]}/review',
+            json={"camera_view": "side", "release_frame": None},
+        )
+        self.assertEqual(reviewed.status_code, 200)
+        self.assertEqual(reviewed.json()["status"], "awaiting_annotation")
+
+        with patch(
+            "shotput_mlops.progress_api.cv2.VideoCapture",
+            return_value=self.video_capture_mock(),
+        ):
+            packet = self.client.post(
+                f'/api/uploads/{uploaded["entry_id"]}/technique-review',
+                json={
+                    "protocol_id": "seated_put_without_holding_bar",
+                    "context": "training",
+                    "camera_id": "tripod-1",
+                    "recovery": "unknown",
+                    "variant": None,
+                    "visible_phase_coverage": [],
+                    "events": [],
+                    "seated_setup": {
+                        "seat_type": "fixed",
+                        "orientation": "side",
+                        "stationary_at_start": "visible",
+                        "seat_contact_through_landing": "visible",
+                        "note": "",
+                    },
+                    "holding_bar": {
+                        "present": False,
+                        "used_for_support": False,
+                        "description": "",
+                        "inspection_reference": None,
+                    },
+                    "landmarks": [],
+                },
+            )
+        self.assertEqual(packet.status_code, 201, packet.text)
+        report = packet.json()["report"]
+        self.assertEqual(report["pipeline_status"], "review_only")
+        self.assertEqual(report["protocol"]["id"], "seated_put_without_holding_bar")
+        self.assertEqual(report["holding_bar"]["present"], False)
+        self.assertNotIn("technique_score", report)
+
+        queue = self.client.get("/api/review-queue")
+        self.assertEqual(queue.status_code, 200)
+        self.assertEqual(queue.json()[0]["status"], "review_packet_created")
+        self.assertTrue(queue.json()[0]["technique_review_available"])
+        saved = self.client.get(
+            f'/api/uploads/{uploaded["entry_id"]}/technique-review'
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["review_run_id"], packet.json()["review_run_id"])
+
+        model = self.root / "models" / "pose_landmarker_lite.task"
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b"test model")
+
+        def fake_pose(video, model_path, review, csv_path, summary_path, root):
+            summary_path.write_text(json.dumps({
+                "schema_version": 1,
+                "attempt_id": review["attempt_id"], "review_run_id": review["review_run_id"],
+                "video_sha256": review["source"]["sha256"], "status": "unvalidated_model_candidates",
+                "reason": "Human review required", "frame_count": review["source"]["frame_count"],
+                "pose_detected_frames": 2,
+            }), encoding="utf-8")
+
+        with patch("shotput_mlops.nonstanding_pose.run_pose_candidates", side_effect=fake_pose):
+            started = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/pose-candidates')
+        self.assertEqual(started.status_code, 202, started.text)
+        summary = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/pose-candidates')
+        self.assertEqual(summary.status_code, 200, summary.text)
+        self.assertEqual(summary.json()["pose_detected_frames"], 2)
+        self.assertNotIn("video_sha256", summary.json())
+
+        motion_payload = {"region_label": "stopboard", "left": 0.1, "top": 0.1,
+                          "right": 0.9, "bottom": 0.9, "camera_static_confirmed": False}
+        denied = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/rule-motion', json=motion_payload)
+        self.assertEqual(denied.status_code, 422)
+        motion_payload["camera_static_confirmed"] = True
+
+        def fake_motion(video, review, region, label, output):
+            output.write_text(json.dumps({"schema_version": 1, "attempt_id": review["attempt_id"],
+                "review_run_id": review["review_run_id"], "video_sha256": review["source"]["sha256"],
+                "status": "unvalidated_motion_candidates", "region_label": label,
+                "frame_count": review["source"]["frame_count"], "candidate_ranges": [[0, 1]],
+                "truncated": False}), encoding="utf-8")
+
+        with patch("shotput_mlops.rule_video_candidates.detect_region_motion", side_effect=fake_motion):
+            started = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/rule-motion', json=motion_payload)
+        self.assertEqual(started.status_code, 202, started.text)
+        result = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/rule-motion')
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["candidate_ranges"], [[0, 1]])
+        self.assertNotIn("video_sha256", result.json())
+
+        review_payload = {"first_exit_start": 1, "first_exit_end": 2,
+                          "ground_contact_start": 5, "ground_contact_end": 6,
+                          "events_human_confirmed": True, "uninterrupted_trial_confirmed": True,
+                          "applicable_2024_confirmed": False}
+        reviewed = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/exit-timing-review', json=review_payload)
+        self.assertEqual(reviewed.status_code, 201, reviewed.text)
+        self.assertEqual(reviewed.json()["checks"][0]["outcome"], "insufficient_evidence")
+        self.assertNotIn("reviewer", reviewed.text)
+        retrieved = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/exit-timing-review')
+        self.assertEqual(retrieved.status_code, 200, retrieved.text)
+        self.assertEqual(retrieved.json()["checks"][0]["frames"][0]["start_frame"], 1)
+        duplicate = self.client.post(f'/api/uploads/{uploaded["entry_id"]}/exit-timing-review', json=review_payload)
+        self.assertEqual(duplicate.status_code, 409)
+
+    def test_seated_review_packet_rejects_bar_evidence_conflicting_with_protocol(self) -> None:
+        uploaded = self.upload("seated_put_without_holding_bar", "training")
+        self.login("coach")
+        self.client.put(
+            f'/api/uploads/{uploaded["entry_id"]}/review',
+            json={"camera_view": "side", "release_frame": None},
+        )
+        with patch(
+            "shotput_mlops.progress_api.cv2.VideoCapture",
+            return_value=self.video_capture_mock(),
+        ):
+            response = self.client.post(
+                f'/api/uploads/{uploaded["entry_id"]}/technique-review',
+                json={
+                    "protocol_id": "seated_put_without_holding_bar",
+                    "context": "training",
+                    "camera_id": "tripod-1",
+                    "recovery": "unknown",
+                    "seated_setup": {
+                        "seat_type": None,
+                        "orientation": "unknown",
+                        "stationary_at_start": "visible",
+                        "seat_contact_through_landing": "visible",
+                        "note": "",
+                    },
+                    "holding_bar": {
+                        "present": True,
+                        "used_for_support": True,
+                        "description": "Bar observed",
+                        "inspection_reference": None,
+                    },
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("requires holding_bar.present=false", response.json()["detail"])
 
     def test_admin_can_create_users_and_assign_coaches(self) -> None:
         self.login("admin")

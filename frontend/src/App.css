@@ -246,6 +246,8 @@
 .review-card { display: flex; flex-direction: column; gap: 0.65rem; }
 .source-video { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
 .source-video summary { padding: 0.65rem 0.8rem; cursor: pointer; font-weight: 700; }
+.playback-speed-control { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.6rem 0.8rem; font-size: 0.85rem; }
+.playback-speed-control select { padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: inherit; font: inherit; }
 .review-video, .log-video, .compare-video { display: block; width: 100%; max-height: 420px; border-radius: 0 0 10px 10px; background: #0f172a; }
 .review-workspace {
   display: grid;
@@ -253,8 +255,12 @@
   gap: 1rem;
   align-items: start;
 }
+.technique-review-workspace { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
+.technique-review-workspace .review-preview-column { position: sticky; top: 1rem; }
 .review-preview-column,
 .review-controls-column { min-width: 0; }
+.technique-review-controls { min-width: 0; }
+.frame-bound-button { justify-self: start; padding: 0.35rem 0.55rem; font-size: 0.78rem; }
 .frame-inspector {
   display: grid;
   gap: 0.75rem;
@@ -344,6 +350,7 @@
   .page { padding: 1.25rem 0.8rem; }
   .page-heading { align-items: center; }
   .review-workspace { grid-template-columns: 1fr; }
+  .technique-review-workspace .review-preview-column { position: static; }
   .review-controls-column { position: static; }
   .review-frame-stage { min-height: 220px; }
   .frame-controls { grid-template-columns: 1fr 1fr; }
@@ -407,6 +414,7 @@
 .dark-theme .workflow-form textarea,
 .dark-theme .review-form input,
 .dark-theme .review-form select,
+.dark-theme .playback-speed-control select,
 .dark-theme .compare-selectors select,
 .dark-theme .filters select {
   border-color: #475569;

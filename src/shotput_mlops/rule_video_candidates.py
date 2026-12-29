@@ -25,9 +25,12 @@ def detect_region_motion(video: Path, report: dict[str, Any], region: list[float
         raise ValueError("The reviewed video is missing or has changed")
     capture = cv2.VideoCapture(str(video))
     ranges: list[list[int]] = []
+    details: list[dict[str, Any]] = []
     detected_count = 0
     segment_count = 0
     current_start: int | None = None
+    peak_fraction = 0.0
+    peak_frame = 0
     total = 0
     try:
         if not capture.isOpened():
@@ -45,17 +48,25 @@ def detect_region_motion(video: Path, report: dict[str, Any], region: list[float
             gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
             gray = cv2.GaussianBlur(gray, (5, 5), 0)
             moving = False
+            changed_fraction = 0.0
             if previous is not None:
                 difference = cv2.absdiff(previous, gray)
-                moving = float(np.count_nonzero(difference > 20)) / difference.size >= 0.04
+                changed_fraction = float(np.count_nonzero(difference > 20)) / difference.size
+                moving = changed_fraction >= 0.04
             if moving:
                 detected_count += 1
                 if current_start is None:
                     current_start = max(0, total - 1)
+                    peak_fraction = changed_fraction
+                    peak_frame = total
+                elif changed_fraction > peak_fraction:
+                    peak_fraction = changed_fraction
+                    peak_frame = total
             elif current_start is not None:
                 segment_count += 1
                 if len(ranges) < 100:
                     ranges.append([current_start, total - 1])
+                    details.append({"peak_frame": peak_frame, "peak_changed_fraction": peak_fraction})
                 current_start = None
             previous = gray
             total += 1
@@ -63,6 +74,7 @@ def detect_region_motion(video: Path, report: dict[str, Any], region: list[float
             segment_count += 1
             if len(ranges) < 100:
                 ranges.append([current_start, total - 1])
+                details.append({"peak_frame": peak_frame, "peak_changed_fraction": peak_fraction})
     finally:
         capture.release()
     if total != source["frame_count"] or _digest(video) != source["sha256"]:
@@ -72,6 +84,7 @@ def detect_region_motion(video: Path, report: dict[str, Any], region: list[float
         "review_run_id": report["review_run_id"], "video_sha256": source["sha256"],
         "region_label": region_label, "region": region, "frame_count": total,
         "candidate_ranges": ranges, "motion_frame_count": detected_count,
+        "candidate_details": details,
         "truncated": segment_count > len(ranges),
         "status": "unvalidated_motion_candidates",
         "limitations": "Pixel motion in a manually selected region does not establish contact, a rule breach, or an official result. Camera motion, lighting and unrelated objects can trigger candidates; absence of candidates does not establish compliance.",

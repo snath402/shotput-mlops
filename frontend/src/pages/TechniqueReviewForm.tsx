@@ -14,9 +14,11 @@ type Timing = {
   }>
 }
 
-type PoseSummary = { status: string; reason: string; frame_count: number; pose_detected_frames: number;
-  projected_knee_angles: Record<string, { status: string; sample_count: number | null; range_deg: [number, number] | null }> }
-type MotionSummary = { region_label: string; reason: string; candidate_ranges: Array<[number, number]>; truncated: boolean }
+type PoseSummary = { status: string; reason: string; frame_count: number; pose_detected_frames: number; csv_integrity_verified?: boolean;
+  projected_knee_angles: Record<string, { status: string; sample_count: number | null; range_deg: [number, number] | null;
+    minimum_frame?: number | null; maximum_frame?: number | null; longest_contiguous_frames?: number | null }> }
+type MotionSummary = { region_label: string; reason: string; candidate_ranges: Array<[number, number]>;
+  candidate_details?: Array<{ peak_frame: number; peak_changed_fraction: number }>; truncated: boolean }
 type ExitReview = { quality_status: string; reason: string; checks: Array<{ outcome: string; reason: string | null; frames: Array<{ start_frame: number; end_frame: number }> }> }
 
 type ReviewProtocol = {
@@ -134,7 +136,7 @@ export default function TechniqueReviewForm({
         const response = await fetch(`/api/uploads/${entry.entry_id}/pose-candidates`, { credentials: 'include' })
         if (response.ok) {
           const summary: PoseSummary = await response.json()
-          if (active) { setPoseSummary(summary); setPoseRunning(false) }
+          if (active && (!poseRunning || summary.csv_integrity_verified)) { setPoseSummary(summary); setPoseRunning(false) }
         } else if (response.status === 409 && active) {
           const body: { detail?: string } = await response.json()
           setPoseRunning(false)
@@ -342,14 +344,18 @@ export default function TechniqueReviewForm({
       )}
       {entry.technique_review_available && (
         <div>
-          <button type="button" onClick={() => void startPose()} disabled={poseRunning || motionRunning || !!poseSummary}>
-            {poseRunning ? 'Extracting pose candidates…' : 'Extract experimental pose candidates'}
+          <button type="button" onClick={() => void startPose()} disabled={poseRunning || motionRunning || !!poseSummary?.csv_integrity_verified}>
+            {poseRunning ? 'Extracting pose candidates…' : poseSummary ? 'Upgrade pose analysis' : 'Extract experimental pose candidates'}
           </button>
           {poseError && <p className="error" role="alert">{poseError}</p>}
           {poseSummary && <p>{poseSummary.pose_detected_frames} of {poseSummary.frame_count} frames had a pose candidate. {poseSummary.reason}</p>}
           {poseSummary && Object.entries(poseSummary.projected_knee_angles).map(([side, result]) => (
             <p key={side}>{side} knee image-plane angle: {' '}
               {result.range_deg ? `${result.range_deg[0].toFixed(1)}–${result.range_deg[1].toFixed(1)}° (${result.sample_count} frames; unvalidated projection)` : 'insufficient evidence'}
+              {result.minimum_frame != null && result.maximum_frame != null && <> ·{' '}
+                <a href={`/api/uploads/${entry.entry_id}/frame?frame_index=${result.minimum_frame}`} target="_blank" rel="noreferrer">minimum frame</a>{' · '}
+                <a href={`/api/uploads/${entry.entry_id}/frame?frame_index=${result.maximum_frame}`} target="_blank" rel="noreferrer">maximum frame</a>{' · '}
+                longest uninterrupted series: {result.longest_contiguous_frames} frames</>}
             </p>
           ))}
         </div>
@@ -372,9 +378,11 @@ export default function TechniqueReviewForm({
           {motionError && <p className="error" role="alert">{motionError}</p>}
           {motion && <><p>{motion.reason}</p>{motion.truncated && <p>Only the first 100 intervals are shown.</p>}
             {motion.candidate_ranges.length === 0 && <p>No motion candidates found; evidence remains insufficient.</p>}
-            {motion.candidate_ranges.map(([start, end]) => <p key={`${start}-${end}`}>
+            {motion.candidate_ranges.map(([start, end], index) => <p key={`${start}-${end}`}>
               Frames {start}–{end}: <a href={`/api/uploads/${entry.entry_id}/frame?frame_index=${start}`} target="_blank" rel="noreferrer">open first frame</a>{' · '}
               <a href={`/api/uploads/${entry.entry_id}/frame?frame_index=${end}`} target="_blank" rel="noreferrer">open last frame</a>
+              {motion.candidate_details?.[index] && <> · <a href={`/api/uploads/${entry.entry_id}/frame?frame_index=${motion.candidate_details[index].peak_frame}`} target="_blank" rel="noreferrer">peak visual change</a>{' '}
+                ({(100 * motion.candidate_details[index].peak_changed_fraction).toFixed(1)}% of region; not a contact confidence)</>}
             </p>)}
           </>}
         </div>

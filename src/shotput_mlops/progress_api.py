@@ -2034,7 +2034,7 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="Review packet is invalid")
         return report
 
-    def pose_candidate_paths(entry: dict[str, Any], report: dict[str, Any]) -> tuple[Path, Path]:
+    def pose_candidate_paths(entry: dict[str, Any], report: dict[str, Any], *, legacy: bool = False) -> tuple[Path, Path]:
         run_id = report.get("review_run_id")
         if (not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
                 or report.get("attempt_id") != entry["attempt_id"]):
@@ -2046,8 +2046,9 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             attempt_dir.relative_to(root.resolve())
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Processed directory not found") from exc
-        csv_path = (processed / f"{run_id}_pose_candidates.csv").resolve()
-        summary_path = (processed / f"{run_id}_pose_summary.json").resolve()
+        suffix = "" if legacy else "_v2"
+        csv_path = (processed / f"{run_id}_pose_candidates{suffix}.csv").resolve()
+        summary_path = (processed / f"{run_id}_pose_summary{suffix}.json").resolve()
         if csv_path.parent != processed or summary_path.parent != processed:
             raise HTTPException(status_code=404, detail="Pose candidate output not found")
         return csv_path, summary_path
@@ -2086,7 +2087,13 @@ def create_app(project_root: Path | None = None) -> FastAPI:
         entry = workflows.get_entry(entry_id)
         if entry is None:
             raise HTTPException(status_code=404, detail="Upload entry not found")
-        _, summary_path = pose_candidate_paths(entry, report)
+        csv_path, summary_path = pose_candidate_paths(entry, report)
+        if not summary_path.is_file():
+            if entry["status"] != "processing" and str(entry.get("error") or "").startswith("Pose candidate"):
+                raise HTTPException(status_code=409, detail="Pose candidate extraction failed; create a new review packet to retry")
+            legacy_csv, legacy_summary = pose_candidate_paths(entry, report, legacy=True)
+            if legacy_summary.is_file():
+                csv_path, summary_path = legacy_csv, legacy_summary
         if not summary_path.is_file():
             if entry["status"] != "processing" and str(entry.get("error") or "").startswith("Pose candidate"):
                 raise HTTPException(status_code=409, detail="Pose candidate extraction failed; create a new review packet to retry")
@@ -2112,6 +2119,18 @@ def create_app(project_root: Path | None = None) -> FastAPI:
                 video_digest.update(chunk)
         if video_digest.hexdigest() != summary["video_sha256"]:
             raise HTTPException(status_code=409, detail="Source video has changed since pose extraction")
+        csv_hash = summary.get("pose_csv_sha256")
+        csv_verified = False
+        if csv_hash is not None:
+            if not isinstance(csv_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", csv_hash) or not csv_path.is_file():
+                raise HTTPException(status_code=409, detail="Pose candidate file is missing or invalid")
+            csv_digest = hashlib.sha256()
+            with csv_path.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    csv_digest.update(chunk)
+            if csv_digest.hexdigest() != csv_hash:
+                raise HTTPException(status_code=409, detail="Pose candidate file has changed since extraction")
+            csv_verified = True
         projected = {}
         candidate_angles = summary.get("projected_knee_angles")
         for side in ("left", "right"):
@@ -2119,17 +2138,25 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             bounds = item.get("range_deg") if isinstance(item, dict) else None
             count = item.get("sample_count") if isinstance(item, dict) else None
             if (isinstance(item, dict) and item.get("status") == "unvalidated_candidates"
-                    and type(count) is int and 5 <= count <= summary["frame_count"]
+                    and type(count) is int and 5 <= count <= summary["pose_detected_frames"]
                     and isinstance(bounds, list) and len(bounds) == 2
                     and all(type(v) in (int, float) and 0 <= v <= 180 and math.isfinite(v) for v in bounds)
                     and bounds[0] <= bounds[1]):
-                projected[side] = {"status": "unvalidated_candidates", "sample_count": count, "range_deg": bounds}
+                extrema = [item.get("minimum_frame"), item.get("maximum_frame")]
+                longest = item.get("longest_contiguous_frames")
+                frame_metadata_valid = (csv_verified and all(type(v) is int and 0 <= v < summary["frame_count"] for v in extrema)
+                                        and type(longest) is int and 1 <= longest <= count)
+                projected[side] = {"status": "unvalidated_candidates", "sample_count": count, "range_deg": bounds,
+                                   "minimum_frame": extrema[0] if frame_metadata_valid else None,
+                                   "maximum_frame": extrema[1] if frame_metadata_valid else None,
+                                   "longest_contiguous_frames": longest if frame_metadata_valid else None}
             else:
                 projected[side] = {"status": "insufficient_evidence", "sample_count": None, "range_deg": None}
         return {"status": summary["status"], "frame_count": summary["frame_count"],
                 "pose_detected_frames": summary["pose_detected_frames"],
+                "csv_integrity_verified": csv_verified,
                 "projected_knee_angles": projected,
-                "reason": "Unvalidated 2D candidates require review and are not technique scores or rule decisions."}
+                "reason": "Whole-clip 2D candidates are unvalidated; the clip is not segmented into throws, and these are not technique scores or rule decisions."}
 
     def motion_candidate_path(entry: dict[str, Any], report: dict[str, Any]) -> Path:
         pose_path, _ = pose_candidate_paths(entry, report)
@@ -2200,8 +2227,22 @@ def create_app(project_root: Path | None = None) -> FastAPI:
             valid = False
         if not valid or _digest(entry_file(entry, "video_relpath")) != data["video_sha256"]:
             raise HTTPException(status_code=409, detail="Motion candidate summary is invalid or stale")
+        details = data.get("candidate_details")
+        safe_details = []
+        if isinstance(details, list) and len(details) == len(ranges):
+            for bounds, item in zip(ranges, details):
+                if not isinstance(item, dict):
+                    safe_details = []
+                    break
+                frame, fraction = item.get("peak_frame"), item.get("peak_changed_fraction")
+                if (type(frame) is not int or not bounds[0] <= frame <= bounds[1]
+                        or type(fraction) not in (int, float) or not 0 <= fraction <= 1
+                        or not math.isfinite(fraction)):
+                    safe_details = []
+                    break
+                safe_details.append({"peak_frame": frame, "peak_changed_fraction": fraction})
         return {"status": data["status"], "region_label": data["region_label"],
-                "candidate_ranges": ranges, "truncated": data["truncated"],
+                "candidate_ranges": ranges, "candidate_details": safe_details, "truncated": data["truncated"],
                 "reason": "Image motion is not contact or a foul; missed motion does not establish compliance. Human frame review is required."}
 
     def exit_timing_path(entry: dict[str, Any], report: dict[str, Any]) -> Path:

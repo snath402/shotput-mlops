@@ -39,6 +39,16 @@ frames had a candidate and the range of image-plane knee-angle candidates when
 at least five frames meet the visibility threshold; the local CSV is not
 exposed by the chart gallery. The ranges are raw 2D projections, affected by
 camera view, occlusion and tracker error; they are not anatomical 3D angles.
+New pose outputs include a hash of the candidate CSV, the frames of the
+smallest and largest projected angles, and the longest uninterrupted run of
+visibility-qualified candidates. The coach queue links the extreme frames
+for visual inspection; the longest run is a coverage indicator, not evidence
+of anatomical accuracy. Older summaries remain viewable and can be upgraded
+without replacing their original files. Their extreme-frame links are withheld
+unless the candidate CSV is tied to a verified summary.
+The tracker covers the entire clip; it does not separate individual throws
+from preparation, recovery, or other motion. Extrema therefore describe the
+whole recording and must not be assumed to belong to one throw.
 Pose detections are unvalidated for these techniques and do not establish
 anatomical accuracy, event timing, performance, or a score. The pose model
 must already be installed. To repeat a run, create a new review packet;

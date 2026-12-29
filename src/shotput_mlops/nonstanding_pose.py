@@ -71,7 +71,7 @@ def run_pose_candidates(video: Path, model: Path, report: dict[str, Any],
         raise ValueError("Pose model changed while pose candidates were generated")
     detected = 0
     row_count = 0
-    angles: dict[str, list[float]] = {"left": [], "right": []}
+    angles: dict[str, list[tuple[int, float]]] = {"left": [], "right": []}
     with output_csv.open(newline="", encoding="utf-8") as stream:
         rows = csv.DictReader(stream)
         for index, row in enumerate(rows):
@@ -81,22 +81,32 @@ def run_pose_candidates(video: Path, model: Path, report: dict[str, Any],
             for side in angles:
                 angle = projected_knee_angle(row, side, width, height)
                 if angle is not None:
-                    angles[side].append(angle)
+                    angles[side].append((index, angle))
             row_count += 1
         if row_count != count:
             raise ValueError("Pose output frame count does not match the reviewed clip")
+    def angle_summary(values: list[tuple[int, float]]) -> dict[str, Any]:
+        if len(values) < 5:
+            return {"status": "insufficient_evidence", "sample_count": len(values), "range_deg": None}
+        minimum = min(values, key=lambda item: item[1])
+        maximum = max(values, key=lambda item: item[1])
+        longest = current = 0
+        previous = None
+        for frame_index, _ in values:
+            current = current + 1 if previous is not None and frame_index == previous + 1 else 1
+            longest = max(longest, current)
+            previous = frame_index
+        return {"status": "unvalidated_candidates", "sample_count": len(values),
+                "range_deg": [minimum[1], maximum[1]], "minimum_frame": minimum[0],
+                "maximum_frame": maximum[0], "longest_contiguous_frames": longest}
+
     summary = {
         "schema_version": 1, "attempt_id": report["attempt_id"],
         "review_run_id": report["review_run_id"], "video_sha256": source["sha256"],
-        "model_sha256": model_digest, "frame_count": count,
+        "model_sha256": model_digest, "pose_csv_sha256": _digest(output_csv), "frame_count": count,
         "pose_detected_frames": detected, "status": "unvalidated_model_candidates",
-        "projected_knee_angles": {
-            side: {"status": "unvalidated_candidates" if len(values) >= 5 else "insufficient_evidence",
-                   "sample_count": len(values),
-                   "range_deg": [min(values), max(values)] if len(values) >= 5 else None}
-            for side, values in angles.items()
-        },
-        "reason": "2D pose candidates require human review; detection is not anatomical accuracy, a technique score, or a rule decision.",
+        "projected_knee_angles": {side: angle_summary(values) for side, values in angles.items()},
+        "reason": "Whole-clip 2D pose candidates require human review; the clip is not segmented into throws, and detection is not anatomical accuracy, a technique score, or a rule decision.",
     }
     with output_summary.open("x", encoding="utf-8") as stream:
         json.dump(summary, stream, indent=2)

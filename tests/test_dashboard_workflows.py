@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import tempfile
@@ -350,13 +351,34 @@ class DashboardWorkflowTests(unittest.TestCase):
         model.parent.mkdir(parents=True, exist_ok=True)
         model.write_bytes(b"test model")
 
+        stored_entry = self.app.state.workflows.get_entry(str(uploaded["entry_id"]))
+        processed = (self.root / stored_entry["config_relpath"]).parent.parent / "processed"
+        legacy_summary = processed / f'{report["review_run_id"]}_pose_summary.json'
+        legacy_summary.write_text(json.dumps({"schema_version": 1,
+            "attempt_id": report["attempt_id"], "review_run_id": report["review_run_id"],
+            "video_sha256": report["source"]["sha256"], "status": "unvalidated_model_candidates",
+            "frame_count": report["source"]["frame_count"], "pose_detected_frames": 8,
+            "projected_knee_angles": {"left": {"status": "unvalidated_candidates", "sample_count": 5,
+                "range_deg": [50, 120], "minimum_frame": 1, "maximum_frame": 5, "longest_contiguous_frames": 3}},
+        }), encoding="utf-8")
+        legacy = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/pose-candidates')
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertFalse(legacy.json()["csv_integrity_verified"])
+        self.assertIsNone(legacy.json()["projected_knee_angles"]["left"]["minimum_frame"])
+
+        pose_paths = []
         def fake_pose(video, model_path, review, csv_path, summary_path, root):
+            csv_path.write_text("test pose candidates", encoding="utf-8")
+            pose_paths.append(csv_path)
             summary_path.write_text(json.dumps({
                 "schema_version": 1,
                 "attempt_id": review["attempt_id"], "review_run_id": review["review_run_id"],
                 "video_sha256": review["source"]["sha256"], "status": "unvalidated_model_candidates",
+                "pose_csv_sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
                 "reason": "Human review required", "frame_count": review["source"]["frame_count"],
-                "pose_detected_frames": 2,
+                "pose_detected_frames": 8,
+                "projected_knee_angles": {"left": {"status": "unvalidated_candidates", "sample_count": 5,
+                    "range_deg": [50, 120], "minimum_frame": 1, "maximum_frame": 5, "longest_contiguous_frames": 3}},
             }), encoding="utf-8")
 
         with patch("shotput_mlops.nonstanding_pose.run_pose_candidates", side_effect=fake_pose):
@@ -364,8 +386,13 @@ class DashboardWorkflowTests(unittest.TestCase):
         self.assertEqual(started.status_code, 202, started.text)
         summary = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/pose-candidates')
         self.assertEqual(summary.status_code, 200, summary.text)
-        self.assertEqual(summary.json()["pose_detected_frames"], 2)
+        self.assertEqual(summary.json()["pose_detected_frames"], 8)
+        self.assertTrue(summary.json()["csv_integrity_verified"])
         self.assertNotIn("video_sha256", summary.json())
+        self.assertEqual(summary.json()["projected_knee_angles"]["left"]["minimum_frame"], 1)
+        pose_paths[0].write_text("changed", encoding="utf-8")
+        self.assertEqual(self.client.get(f'/api/uploads/{uploaded["entry_id"]}/pose-candidates').status_code, 409)
+        pose_paths[0].write_text("test pose candidates", encoding="utf-8")
 
         motion_payload = {"region_label": "stopboard", "left": 0.1, "top": 0.1,
                           "right": 0.9, "bottom": 0.9, "camera_static_confirmed": False}
@@ -378,6 +405,7 @@ class DashboardWorkflowTests(unittest.TestCase):
                 "review_run_id": review["review_run_id"], "video_sha256": review["source"]["sha256"],
                 "status": "unvalidated_motion_candidates", "region_label": label,
                 "frame_count": review["source"]["frame_count"], "candidate_ranges": [[0, 1]],
+                "candidate_details": [{"peak_frame": 1, "peak_changed_fraction": .2}],
                 "truncated": False}), encoding="utf-8")
 
         with patch("shotput_mlops.rule_video_candidates.detect_region_motion", side_effect=fake_motion):
@@ -386,6 +414,7 @@ class DashboardWorkflowTests(unittest.TestCase):
         result = self.client.get(f'/api/uploads/{uploaded["entry_id"]}/rule-motion')
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()["candidate_ranges"], [[0, 1]])
+        self.assertEqual(result.json()["candidate_details"][0]["peak_frame"], 1)
         self.assertNotIn("video_sha256", result.json())
 
         review_payload = {"first_exit_start": 1, "first_exit_end": 2,

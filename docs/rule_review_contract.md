@@ -85,3 +85,6 @@ coach review. Camera movement, lighting, occlusion, other objects, and missed
 or unrecorded frames can produce false or missed candidates. No candidates
 does not establish compliance. Each search is tied to the current reviewed
 video; creating a new packet is required to run a different region.
+For new searches, the dashboard also links the frame with the largest fraction
+of changed pixels in each candidate interval. This fraction describes image
+change in the selected region; it is not confidence that contact occurred.

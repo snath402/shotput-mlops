@@ -28,6 +28,8 @@ class RuleVideoCandidateTests(unittest.TestCase):
             detect_region_motion(video, report, [0, 0, 1, 1], "stopboard", output)
             result = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(result["candidate_ranges"], [[1, 2]])
+            self.assertEqual(result["candidate_details"][0]["peak_frame"], 2)
+            self.assertGreater(result["candidate_details"][0]["peak_changed_fraction"], 0.04)
             self.assertEqual(result["status"], "unvalidated_motion_candidates")
             self.assertIn("does not establish contact", result["limitations"])
             with self.assertRaises(FileExistsError):
